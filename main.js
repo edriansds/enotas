@@ -17,10 +17,18 @@ let janela;
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'nota', privileges: { standard: true, secure: true } }]);
 
-const { arquivoNota, salvar: salvarNoDisco, ler, carregar } = require('./armazenamento')(pastaNotas);
+const { arquivoNota, salvar: salvarNoDisco, salvarSemTravar, lerSemTravar, carregarSemTravar } = require('./armazenamento')(pastaNotas);
 
 const gravadas = new Map();
-const salvar = (nota) => { gravadas.set(nota.id, salvarNoDisco(nota)); };
+const salvasAoFechar = new Set();
+
+// Gravações e exclusões rodam uma por vez, na ordem em que foram pedidas.
+let fila = Promise.resolve();
+function enfileirar(acao) {
+  const resultado = fila.then(acao);
+  fila = resultado.catch(() => {});
+  return resultado;
+}
 
 // Repassa à janela o que outro programa (o servidor MCP) gravou; o que o próprio app gravou é ignorado.
 function acompanharPasta() {
@@ -28,11 +36,11 @@ function acompanharPasta() {
   fs.watch(pastaNotas, (_evento, nome) => {
     if (!nome?.endsWith('.json')) return;
     clearTimeout(esperas.get(nome));
-    esperas.set(nome, setTimeout(() => {
+    esperas.set(nome, setTimeout(async () => {
       esperas.delete(nome);
       if (!fs.existsSync(path.join(pastaNotas, nome))) return;
       try {
-        const { texto, nota } = ler(nome);
+        const { texto, nota } = await lerSemTravar(nome);
         if (gravadas.get(nota.id) === texto || janela.isDestroyed()) return;
         gravadas.delete(nota.id);
         janela.webContents.send('mudou', nota);
@@ -43,11 +51,17 @@ function acompanharPasta() {
   });
 }
 
-ipcMain.handle('carregar', carregar);
-ipcMain.handle('salvar', (_e, nota) => salvar(nota));
+ipcMain.handle('carregar', carregarSemTravar);
+ipcMain.handle('salvar', (_e, nota) => enfileirar(async () => {
+  const texto = await salvarSemTravar(nota, () => salvasAoFechar.has(nota.id));
+  if (texto) gravadas.set(nota.id, texto);
+}));
 ipcMain.on('salvar-agora', (e, notas) => {
   try {
-    notas.forEach(salvar);
+    notas.forEach((nota) => {
+      gravadas.set(nota.id, salvarNoDisco(nota));
+      salvasAoFechar.add(nota.id);
+    });
     e.returnValue = true;
   } catch (erro) {
     dialog.showErrorBox('Notas', `Não foi possível salvar as últimas alterações.\n\n${erro.message}`);
@@ -60,14 +74,14 @@ ipcMain.handle('confirmar', async (_e, mensagem, detalhe, acao) => {
   });
   return response === 0;
 });
-ipcMain.handle('excluir', (_e, ids, imagens) => {
-  ids.forEach((id) => fs.rmSync(arquivoNota(id), { force: true }));
-  imagens.forEach((nome) => fs.rmSync(path.join(pastaImagens, path.basename(nome)), { force: true }));
-});
-ipcMain.handle('imagem', (_e, conteudo, extensao) => {
+ipcMain.handle('excluir', (_e, ids, imagens) => enfileirar(async () => {
+  for (const id of ids) await fs.promises.rm(arquivoNota(id), { force: true });
+  for (const nome of imagens) await fs.promises.rm(path.join(pastaImagens, path.basename(nome)), { force: true });
+}));
+ipcMain.handle('imagem', async (_e, conteudo, extensao) => {
   if (!TIPOS[extensao]) throw new Error('Formato de imagem não aceito');
   const nome = `${crypto.randomUUID()}.${extensao}`;
-  fs.writeFileSync(path.join(pastaImagens, nome), Buffer.from(conteudo));
+  await fs.promises.writeFile(path.join(pastaImagens, nome), Buffer.from(conteudo));
   return nome;
 });
 ipcMain.handle('exportar', async (_e, conteudo, titulo) => {
@@ -122,7 +136,7 @@ if (!app.requestSingleInstanceLock()) {
     janela.focus();
     janela.setAlwaysOnTop(false);
   });
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => fila.then(() => app.quit()));
   app.whenReady().then(() => {
     fs.mkdirSync(pastaNotas, { recursive: true });
     fs.mkdirSync(pastaImagens, { recursive: true });

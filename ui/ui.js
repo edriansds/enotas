@@ -109,13 +109,12 @@ function gravar(nota, conteudoMudou = true, digitado = null) {
 async function persistir() {
   const ids = [...pendentes];
   pendentes.clear();
+  ids.forEach((id) => salvando.add(id));
   renderLateral();
   for (const id of ids) {
     const nota = notas.get(id);
-    if (!nota) continue;
-    salvando.add(id);
     try {
-      await api.salvar(nota);
+      if (nota) await api.salvar(nota);
     } catch {
       pendentes.add(id);
     }
@@ -131,7 +130,7 @@ async function persistir() {
 }
 
 window.addEventListener('beforeunload', () => {
-  const lista = [...pendentes].map((id) => notas.get(id)).filter(Boolean);
+  const lista = [...new Set([...pendentes, ...salvando])].map((id) => notas.get(id)).filter(Boolean);
   if (lista.length) api.salvarAgora(lista);
 });
 
@@ -140,12 +139,20 @@ function receberMudanca(recebida) {
   if (pendentes.has(recebida.id) || salvando.has(recebida.id)) return;
   const nota = Object.assign(notas.get(recebida.id) ?? {}, recebida);
   notas.set(nota.id, nota);
+  // Uma nota não pode ficar abaixo dela mesma.
+  for (let n = notas.get(nota.pai); n; n = notas.get(n.pai)) if (n === nota) nota.pai = null;
   registrar(nota);
-  if (estado.vista === 'nota') {
-    if (naLixeira(notas.get(estado.id))) return ir('cascata');
-    if (estado.id !== nota.id) return renderLateral();
-  }
-  renderMantendo();
+  if (estado.vista === 'nota' && estado.id === nota.id && !naLixeira(nota)) return renderMantendo();
+  relogioMudancas ??= setTimeout(mostrarMudancas, 100);
+}
+
+// Várias mudanças seguidas são mostradas de uma vez.
+let relogioMudancas = null;
+function mostrarMudancas() {
+  relogioMudancas = null;
+  if (estado.vista !== 'nota') return renderMantendo();
+  if (naLixeira(notas.get(estado.id))) ir('cascata');
+  else renderLateral();
 }
 
 // Redesenha sem perder a rolagem nem a atividade que está sendo digitada.
@@ -169,6 +176,7 @@ const versoes = new Map();
 const CONTEUDO = ['titulo', 'html', 'diagrama'];
 const ORGANIZACAO = ['pai', 'grupo', 'ordem', 'lixeira'];
 const LIMITE_PASSOS = 300;
+const LIMITE_TEXTO = 30_000_000;
 let mesmoInstante = false;
 
 const fotografar = (n) => ({
@@ -197,7 +205,6 @@ function registrar(nota, digitado = null) {
     if (!passo || passo.dono !== dono || !(mesmoInstante || continua)) {
       passo = { dono, mudancas: new Map() };
       feitos.push(passo);
-      if (feitos.length > LIMITE_PASSOS) feitos.shift();
     }
     const mudanca = passo.mudancas.get(nota.id);
     passo.mudancas.set(nota.id, {
@@ -209,6 +216,14 @@ function registrar(nota, digitado = null) {
     mesmoInstante = true;
     queueMicrotask(() => { mesmoInstante = false; });
   });
+  limitarHistorico();
+}
+
+function limitarHistorico() {
+  const tamanho = (passo) => [...passo.mudancas.values()]
+    .reduce((soma, { depois }) => soma + (depois.html?.length ?? 0) + (depois.diagrama?.length ?? 0), 0);
+  let total = feitos.reduce((soma, passo) => soma + tamanho(passo), 0);
+  while (feitos.length > LIMITE_PASSOS || (total > LIMITE_TEXTO && feitos.length > 1)) total -= tamanho(feitos.shift());
 }
 
 // Com uma nota aberta, alterações no conteúdo de outras notas ficam de fora.
@@ -324,13 +339,23 @@ function aoSoltar(acao) {
 
 function mover(nota, pai, indice, grupo = '') {
   const irmas = filhas(pai).filter((n) => n !== nota);
-  irmas.splice(indice ?? irmas.length, 0, nota);
+  const posicao = indice ?? irmas.length;
+  const antes = irmas[posicao - 1]?.ordem ?? -Infinity;
+  const depois = irmas[posicao]?.ordem ?? Infinity;
   nota.pai = pai;
   nota.grupo = pai ? '' : grupo;
-  irmas.forEach((n, i) => {
-    n.ordem = i;
-    gravar(n, false);
-  });
+  if (antes === -Infinity) nota.ordem = depois === Infinity ? 0 : depois - 1;
+  else nota.ordem = depois === Infinity ? antes + 1 : (antes + depois) / 2;
+  // Sem número livre entre as vizinhas, renumera todas.
+  if (!(antes < nota.ordem && nota.ordem < depois)) {
+    irmas.splice(posicao, 0, nota);
+    irmas.forEach((n, i) => {
+      if (n.ordem === i) return;
+      n.ordem = i;
+      gravar(n, false);
+    });
+  }
+  gravar(nota, false);
   if (pai) recolher(pai, false);
   render();
 }
@@ -1047,7 +1072,20 @@ function linhasSelecionadas() {
   const selecao = getSelection();
   if (!editor || !selecao.rangeCount || !editor.contains(selecao.anchorNode)) return [];
   const faixa = selecao.getRangeAt(0);
-  return [...editor.children].filter((l) => faixa.intersectsNode(l));
+  const linhaDe = (no, posicao) => {
+    if (no === editor) return editor.childNodes[Math.min(posicao, editor.childNodes.length - 1)];
+    let linha = no;
+    while (linha && linha.parentNode !== editor) linha = linha.parentNode;
+    return linha;
+  };
+  const ultima = linhaDe(faixa.endContainer, faixa.endOffset);
+  const linhas = [];
+  for (let l = linhaDe(faixa.startContainer, faixa.startOffset) ?? editor.firstChild; l; l = l.nextSibling) {
+    if (l.nodeType === Node.ELEMENT_NODE) linhas.push(l);
+    if (l === ultima) break;
+  }
+  // intersectsNode é lento em notas longas; só as pontas podem ficar fora da seleção.
+  return linhas.filter((l, i) => (i > 0 && i < linhas.length - 1) || faixa.intersectsNode(l));
 }
 
 function alternarLinha(linha) {
