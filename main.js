@@ -19,6 +19,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'nota', privileges: { standard: 
 
 const { arquivoNota, salvar: salvarNoDisco, salvarSemTravar, lerSemTravar, carregarSemTravar } = require('./armazenamento')(pastaNotas);
 
+// Último texto de cada nota que o app gravou ou já repassou à janela.
 const gravadas = new Map();
 const salvasAoFechar = new Set();
 
@@ -32,21 +33,38 @@ function enfileirar(acao) {
 
 // Repassa à janela o que outro programa (o servidor MCP) gravou; o que o próprio app gravou é ignorado.
 function acompanharPasta() {
+  const conferir = async (nome) => {
+    if (!fs.existsSync(path.join(pastaNotas, nome))) return;
+    try {
+      const { texto, nota } = await lerSemTravar(nome);
+      if (gravadas.get(nota.id) === texto || janela.isDestroyed()) return;
+      gravadas.set(nota.id, texto);
+      janela.webContents.send('mudou', nota);
+    } catch {
+      // Arquivo inválido: o app continua com a versão que já tinha.
+    }
+  };
+
+  let ultimaVarredura = Date.now();
+  const varrer = async () => {
+    const desde = ultimaVarredura - 1000;
+    ultimaVarredura = Date.now();
+    for (const nome of await fs.promises.readdir(pastaNotas)) {
+      if (!nome.endsWith('.json')) continue;
+      const dados = await fs.promises.stat(path.join(pastaNotas, nome)).catch(() => null);
+      if (dados?.ctimeMs >= desde) await conferir(nome);
+    }
+  };
+
   const esperas = new Map();
   fs.watch(pastaNotas, (_evento, nome) => {
-    if (!nome?.endsWith('.json')) return;
+    if (nome && !nome.endsWith('.json')) return;
     clearTimeout(esperas.get(nome));
-    esperas.set(nome, setTimeout(async () => {
+    esperas.set(nome, setTimeout(() => {
       esperas.delete(nome);
-      if (!fs.existsSync(path.join(pastaNotas, nome))) return;
-      try {
-        const { texto, nota } = await lerSemTravar(nome);
-        if (gravadas.get(nota.id) === texto || janela.isDestroyed()) return;
-        gravadas.delete(nota.id);
-        janela.webContents.send('mudou', nota);
-      } catch {
-        // Arquivo inválido: o app continua com a versão que já tinha.
-      }
+      // Em rajadas o Windows descarta avisos e manda um sem nome; aí é preciso conferir a pasta.
+      if (nome) conferir(nome);
+      else varrer();
     }, 100));
   });
 }
