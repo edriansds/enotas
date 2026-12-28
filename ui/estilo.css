@@ -8,6 +8,7 @@
   --apoio: light-dark(#63676e, #a3a6ab);
   --destaque: light-dark(#0b7a75, #4fc0b8);
   --sobre-destaque: light-dark(#ffffff, #10201f);
+  --perigo: light-dark(#b3261e, #ff8a80);
 }
 
 *, ::before, ::after { box-sizing: border-box; }
@@ -59,6 +60,8 @@ button:hover { background: var(--sutil); }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.excluir { display: inline-flex; align-items: center; gap: 5px; color: var(--perigo); }
+.excluir .icone { width: 14px; height: 14px; stroke: currentColor; }
 .atual > .icone { stroke: var(--destaque); }
 .item .icone { width: 14px; height: 14px; margin-right: 5px; }
 .conta { color: var(--apoio); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -77,6 +80,7 @@ button:hover { background: var(--sutil); }
   padding-right: 6px;
   border-radius: 6px;
   cursor: pointer;
+  content-visibility: auto;
 }
 .item:hover { background: var(--sutil); }
 .item .nome { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -171,7 +175,7 @@ h3 button { margin-left: -8px; font-weight: 600; }
   color: var(--apoio);
 }
 .barra .estado { margin-left: auto; padding: 0 8px; font-size: 12px; }
-.barra .estado.erro { color: light-dark(#b3261e, #ff8a80); }
+.barra .estado.erro { color: var(--perigo); }
 
 .corpo { outline: 0; font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; white-space: pre-wrap; }
 .editor { min-height: 40vh; }

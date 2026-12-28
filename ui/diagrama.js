@@ -25,7 +25,16 @@ function quebrarTexto(texto) {
   });
 }
 
+const medidas = new WeakMap();
 function medir(no) {
+  const guardada = medidas.get(no);
+  if (guardada?.texto === no.texto && guardada.forma === no.forma) return guardada.medida;
+  const medida = calcularMedida(no);
+  medidas.set(no, { texto: no.texto, forma: no.forma, medida });
+  return medida;
+}
+
+function calcularMedida(no) {
   const linhas = quebrarTexto(no.texto);
   const l = Math.max(...linhas.map((t) => medidor.measureText(t).width));
   const a = linhas.length * ALTURA_LINHA;
@@ -84,29 +93,33 @@ function pontosDaSeta(diagrama, seta) {
   return [borda(de, medir(de), p, q), borda(para, medir(para), q, p)];
 }
 
-function desenharDiagrama(diagrama, selecionado) {
-  const classe = (tipo, item) => `${tipo}${item.id === selecionado ? ' selecionado' : ''}`;
-  const setas = diagrama.setas.map((s) => {
-    const [a, b] = pontosDaSeta(diagrama, s);
-    return svg('g', { class: classe('seta-diagrama', s), 'data-id': s.id },
-      svg('path', { class: 'alvo', d: `M${a.x} ${a.y}L${b.x} ${b.y}` }),
-      ...linhaComPonta(a, b),
-      s.texto ? textoSvg(quebrarTexto(s.texto), (a.x + b.x) / 2, (a.y + b.y) / 2) : null);
-  });
-  const nos = diagrama.nos.map((n) => {
-    const { linhas, l, a } = medir(n);
-    let forma;
-    if (n.forma === 'losango') {
-      forma = svg('path', { d: `M${n.x} ${n.y - a / 2}L${n.x + l / 2} ${n.y}L${n.x} ${n.y + a / 2}L${n.x - l / 2} ${n.y}Z` });
-    } else if (n.forma === 'elipse') {
-      forma = svg('ellipse', { cx: n.x, cy: n.y, rx: l / 2, ry: a / 2 });
-    } else {
-      forma = svg('rect', { x: n.x - l / 2, y: n.y - a / 2, width: l, height: a, rx: 6 });
-    }
-    return svg('g', { class: classe('no', n), 'data-id': n.id }, forma, textoSvg(linhas, n.x, n.y));
-  });
-  return [...setas, ...nos];
+const classeItem = (tipo, item, selecionado) => `${tipo}${item.id === selecionado ? ' selecionado' : ''}`;
+
+function desenharSeta(diagrama, s, selecionado) {
+  const [a, b] = pontosDaSeta(diagrama, s);
+  return svg('g', { class: classeItem('seta-diagrama', s, selecionado), 'data-id': s.id },
+    svg('path', { class: 'alvo', d: `M${a.x} ${a.y}L${b.x} ${b.y}` }),
+    ...linhaComPonta(a, b),
+    s.texto ? textoSvg(quebrarTexto(s.texto), (a.x + b.x) / 2, (a.y + b.y) / 2) : null);
 }
+
+function desenharNo(n, selecionado) {
+  const { linhas, l, a } = medir(n);
+  let forma;
+  if (n.forma === 'losango') {
+    forma = svg('path', { d: `M${n.x} ${n.y - a / 2}L${n.x + l / 2} ${n.y}L${n.x} ${n.y + a / 2}L${n.x - l / 2} ${n.y}Z` });
+  } else if (n.forma === 'elipse') {
+    forma = svg('ellipse', { cx: n.x, cy: n.y, rx: l / 2, ry: a / 2 });
+  } else {
+    forma = svg('rect', { x: n.x - l / 2, y: n.y - a / 2, width: l, height: a, rx: 6 });
+  }
+  return svg('g', { class: classeItem('no', n, selecionado), 'data-id': n.id }, forma, textoSvg(linhas, n.x, n.y));
+}
+
+const desenharDiagrama = (diagrama, selecionado) => [
+  ...diagrama.setas.map((s) => desenharSeta(diagrama, s, selecionado)),
+  ...diagrama.nos.map((n) => desenharNo(n, selecionado)),
+];
 
 function limites(diagrama) {
   const rotulos = diagrama.setas.filter((s) => s.texto).map((s) => {
@@ -195,10 +208,33 @@ function criarQuadro(nota) {
     return tela.contains(alvo) ? alvo.closest('[data-id]')?.dataset.id : undefined;
   };
 
+  const posicionarCamera = () => camada.setAttribute('transform', `translate(${camera.x} ${camera.y}) scale(${camera.z})`);
+  let desenhoPedido = 0;
+  const pedirDesenho = () => { desenhoPedido ||= requestAnimationFrame(desenharGesto); };
+
   function desenhar() {
-    camada.setAttribute('transform', `translate(${camera.x} ${camera.y}) scale(${camera.z})`);
+    cancelAnimationFrame(desenhoPedido);
+    desenhoPedido = 0;
+    posicionarCamera();
     camada.replaceChildren(...desenharDiagrama(d, selecionado));
     dica.hidden = d.nos.length > 0;
+    desenharApoio();
+  }
+
+  // Durante o arraste só muda o nó movido, com as setas dele, ou a prévia da ligação.
+  function desenharGesto() {
+    desenhoPedido = 0;
+    if (gesto?.moveu) {
+      const { no } = gesto;
+      const trocar = (id, novo) => camada.querySelector(`[data-id="${CSS.escape(id)}"]`)?.replaceWith(novo);
+      d.setas.filter((s) => s.de === no.id || s.para === no.id).forEach((s) => trocar(s.id, desenharSeta(d, s, selecionado)));
+      trocar(no.id, desenharNo(no, selecionado));
+    }
+    desenharApoio();
+  }
+
+  function desenharApoio() {
+    camada.querySelectorAll('.previa, .alca').forEach((item) => item.remove());
     const no = noDe(selecionado);
     if (gesto?.tipo === 'ligar') {
       camada.append(svg('g', { class: 'previa' }, ...linhaComPonta(borda(no, medir(no), no, gesto.ponto), gesto.ponto)));
@@ -324,14 +360,17 @@ function criarQuadro(nota) {
   tela.addEventListener('pointermove', (e) => {
     if (!gesto) return;
     const ponto = noMundo(e);
+    if (gesto.tipo === 'tela') {
+      Object.assign(camera, { x: gesto.x + e.clientX, y: gesto.y + e.clientY });
+      return posicionarCamera();
+    }
     if (gesto.tipo === 'ligar') gesto.ponto = ponto;
-    else if (gesto.tipo === 'tela') Object.assign(camera, { x: gesto.x + e.clientX, y: gesto.y + e.clientY });
     else if (gesto.moveu || Math.hypot(ponto.x - gesto.inicio.x, ponto.y - gesto.inicio.y) > 4) {
       gesto.moveu = true;
       gesto.no.x = grade(ponto.x + gesto.dx);
       gesto.no.y = grade(ponto.y + gesto.dy);
     }
-    desenhar();
+    pedirDesenho();
   });
   tela.addEventListener('pointerup', (e) => {
     const feito = gesto;
@@ -373,7 +412,7 @@ function criarQuadro(nota) {
       camera.x -= e.shiftKey ? e.deltaY : e.deltaX;
       camera.y -= e.shiftKey ? 0 : e.deltaY;
     }
-    desenhar();
+    posicionarCamera();
   }, { passive: false });
   tela.addEventListener('keydown', (e) => {
     const tecla = e.key.toLowerCase();

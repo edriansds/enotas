@@ -3,7 +3,8 @@ const notas = new Map();
 const pendentes = new Set();
 const salvando = new Set();
 const recolhidas = new Set(JSON.parse(localStorage.recolhidas || '[]'));
-const estado = { vista: 'atividades', id: null, dias: 7, grupo: null, grupoNovo: '' };
+const estado = { vista: 'atividades', id: null, dias: 7, grupo: null, grupoNovo: '', cartoes: 0 };
+const LOTE = 30;
 let editor = null;
 let recarregarQuadro = null;
 let relogio = null;
@@ -33,6 +34,8 @@ const ICONES = {
 };
 const icone = (qual) => interpretar(`<svg class="icone" viewBox="0 0 16 16" aria-hidden="true">${ICONES[qual]}</svg>`);
 
+const botaoExcluir = (texto, props) => el('button', { className: 'excluir', ...props }, icone('lixeira'), texto);
+
 const semAcento = (t) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const nome = (n) => n.titulo.trim() || 'Sem título';
 const porOrdem = (a, b) => a.ordem - b.ordem;
@@ -59,6 +62,10 @@ function analisar(nota) {
   };
   analises.set(nota, analise);
   return analise;
+}
+function textoBusca(nota) {
+  const analise = analisar(nota);
+  return analise.busca ??= semAcento(analise.texto);
 }
 
 function naLixeira(nota) {
@@ -335,6 +342,8 @@ function descartar(nota) {
     if (nota.pai) ir('nota', nota.pai);
     else ir('cascata');
   } else render();
+  // Ao sair de uma nota vazia, ela é apagada de vez.
+  if (!notas.has(nota.id)) return;
   avisar('Nota movida para a lixeira.', 'Desfazer', () => {
     restaurar(nota);
     ir('nota', nota.id);
@@ -405,6 +414,7 @@ function ir(vista, id = null) {
   if (anterior && anterior.id !== id && !anterior.titulo.trim() && !analisar(anterior).texto
     && !analisar(anterior).imagens.length && !anterior.diagrama?.nos.length && ramo(anterior).length === 1) apagar([anterior]);
   estado.vista = vista;
+  estado.cartoes = 0;
   estado.id = id;
   if (id) {
     ancestrais(notas.get(id)).forEach((n) => recolher(n.id, false));
@@ -443,7 +453,7 @@ function renderLateral() {
   const busca = semAcento($('busca').value.trim());
   if (busca) {
     const achadas = ativas()
-      .filter((n) => semAcento(`${n.titulo}\n${analisar(n).texto}`).includes(busca))
+      .filter((n) => semAcento(n.titulo).includes(busca) || textoBusca(n).includes(busca))
       .sort((a, b) => b.alterada - a.alterada);
     $('arvore').replaceChildren(...(achadas.length
       ? achadas.map((n) => itemArvore(n, 0, false))
@@ -451,18 +461,22 @@ function renderLateral() {
     return;
   }
   const itens = [];
+  const porPai = Map.groupBy([...notas.values()].filter((n) => !n.lixeira).sort(porOrdem), (n) => n.pai);
+  const principais = porPai.get(null) ?? [];
   const percorrer = (lista, nivel) => lista.forEach((n) => {
-    itens.push(itemArvore(n, nivel, true));
-    if (!recolhidas.has(n.id)) percorrer(filhas(n.id), nivel + 1);
+    const subnotas = porPai.get(n.id);
+    itens.push(itemArvore(n, nivel, true, Boolean(subnotas)));
+    if (subnotas && !recolhidas.has(n.id)) percorrer(subnotas, nivel + 1);
   });
   const grupos = gruposEmUso();
   if (grupos.length) {
+    const porGrupo = Map.groupBy(principais, grupoDe);
     [...grupos, ''].forEach((grupo) => {
-      const lista = filhas(null).filter((n) => grupoDe(n) === grupo);
+      const lista = porGrupo.get(grupo) ?? [];
       itens.push(cabecalhoGrupo(grupo, lista.length));
       if (!recolhidas.has(`grupo:${grupo}`)) percorrer(lista, 0);
     });
-  } else percorrer(filhas(null), 0);
+  } else percorrer(principais, 0);
   $('arvore').replaceChildren(...itens);
 }
 
@@ -503,8 +517,7 @@ function cabecalhoGrupo(grupo, quantidade) {
   return cabecalho;
 }
 
-function itemArvore(nota, nivel, naArvore) {
-  const temFilhas = naArvore && filhas(nota.id).length > 0;
+function itemArvore(nota, nivel, naArvore, temFilhas = false) {
   const fechada = recolhidas.has(nota.id);
   const item = el('div', {
     className: `item n${Math.min(nivel, 5)}${estado.id === nota.id ? ' atual' : ''}`,
@@ -678,9 +691,10 @@ function cartao(nota, mostrarPai) {
   const corpo = el('div', { className: 'corpo' });
   if (nota.diagrama) corpo.append(miniatura(nota.diagrama) ?? '');
   else {
-    const linhas = [...document.importNode(interpretar(nota.html), true).children]
-      .filter((l) => l.textContent.trim() || l.querySelector('img'));
-    corpo.append(...linhas.slice(0, 8));
+    for (const l of interpretar(nota.html).children) {
+      if (l.textContent.trim() || l.querySelector('img')) corpo.append(document.importNode(l, true));
+      if (corpo.children.length === 8) break;
+    }
   }
   const pai = mostrarPai && notas.get(nota.pai);
   const rodape = [mostrarPai && grupoDe(nota), pai && `em ${nome(pai)}`, progresso(nota), formatoCurto.format(nota.alterada)];
@@ -694,13 +708,36 @@ function cartao(nota, mostrarPai) {
   el('footer', { textContent: rodape.filter(Boolean).join(' · ') }));
 }
 
+// Os cartões entram em lotes conforme a rolagem. Cada lote tem as próprias colunas, para os anteriores não mudarem de lugar.
+function cascata(lista) {
+  const caixa = el('div');
+  const fim = el('div');
+  let prontos = 0;
+  const acrescentar = () => {
+    fim.before(el('div', { className: 'cascata' }, ...lista.slice(prontos, prontos + LOTE).map((n) => cartao(n, true))));
+    prontos += LOTE;
+  };
+  caixa.append(fim);
+  do acrescentar(); while (prontos < Math.min(estado.cartoes, lista.length));
+  const observador = new IntersectionObserver((entradas) => {
+    if (!entradas.at(-1).isIntersecting) return;
+    observador.disconnect();
+    if (prontos >= lista.length) return;
+    acrescentar();
+    estado.cartoes = prontos;
+    observador.observe(fim);
+  }, { root: $('conteudo'), rootMargin: '1000px' });
+  observador.observe(fim);
+  return caixa;
+}
+
 function vistaCascata() {
   const lista = visiveis().sort((a, b) => b.alterada - a.alterada);
   return el('div', { className: 'larga' },
     el('h1', { textContent: 'Cascata' }),
     filtroGrupos(),
     lista.length
-      ? el('div', { className: 'cascata' }, ...lista.map((n) => cartao(n, true)))
+      ? cascata(lista)
       : el('p', { className: 'vazia', textContent: estado.grupo === null ? 'Nenhuma nota ainda. Crie a primeira com Ctrl+N.' : 'Nenhuma nota neste grupo.' }));
 }
 
@@ -710,7 +747,7 @@ function vistaDiagramas() {
     el('h1', { textContent: 'Diagramas' }),
     filtroGrupos(),
     lista.length
-      ? el('div', { className: 'cascata' }, ...lista.map((n) => cartao(n, true)))
+      ? cascata(lista)
       : el('p', { className: 'vazia', textContent: estado.grupo === null ? 'Nenhum diagrama ainda.' : 'Nenhum diagrama neste grupo.' }),
     el('button', { className: 'criar', textContent: '+ Novo diagrama', onclick: () => criarDiagrama(null, estado.grupo ?? '') }));
 }
@@ -807,7 +844,7 @@ function vistaLixeira() {
   return el('div', { className: 'pagina' },
     el('h1', { textContent: 'Lixeira' }),
     lista.length
-      ? el('button', { textContent: 'Esvaziar lixeira', onclick: () => excluir(lista, 'Excluir tudo que está na lixeira?') })
+      ? botaoExcluir('Esvaziar lixeira', { onclick: () => excluir(lista, 'Excluir tudo que está na lixeira?') })
       : el('p', { className: 'vazia', textContent: 'A lixeira está vazia.' }),
     ...lista.map((n) => el('div', { className: 'linha' },
       el('span', { className: 'texto', textContent: nome(n) }),
@@ -818,7 +855,7 @@ function vistaLixeira() {
           render();
         },
       }),
-      el('button', { textContent: 'Excluir', onclick: () => excluir([n], `Excluir "${nome(n)}" definitivamente?`) }))));
+      botaoExcluir('Excluir', { onclick: () => excluir([n], `Excluir "${nome(n)}" definitivamente?`) }))));
 }
 
 function vistaNota() {
@@ -849,7 +886,11 @@ function vistaNota() {
   const trilha = el('div', { className: 'trilha' }, ...ancestrais(nota).flatMap((n) => [
     el('button', { textContent: nome(n), onclick: () => ir('nota', n.id) }), '/']));
   const situacao = el('span', { className: 'estado', textContent: pendentes.has(nota.id) ? 'Salvando…' : 'Salvo' });
-  const excluir = ferramenta('Excluir', 'Mover para a lixeira', () => descartar(nota));
+  const excluir = botaoExcluir('Excluir', {
+    title: 'Mover para a lixeira',
+    onmousedown: (e) => e.preventDefault(),
+    onclick: () => descartar(nota),
+  });
 
   if (nota.diagrama) {
     const { quadro, adicionar, remover, desfazerItem, recarregar, enquadrar, exportar } = criarQuadro(nota);
@@ -1166,9 +1207,16 @@ renderTema();
 $('tema').onclick = () => api.alternarTema();
 $('pasta').prepend(icone('pasta'));
 $('pasta').onclick = () => api.abrirPasta();
-$('busca').oninput = renderLateral;
+let relogioBusca = null;
+$('busca').oninput = () => {
+  clearTimeout(relogioBusca);
+  relogioBusca = setTimeout(renderLateral, 150);
+};
 $('busca').onkeydown = (e) => {
-  if (e.key === 'Enter') document.querySelector('#arvore .item')?.click();
+  if (e.key === 'Enter') {
+    renderLateral();
+    document.querySelector('#arvore .item')?.click();
+  }
   if (e.key === 'Escape') {
     $('busca').value = '';
     renderLateral();
