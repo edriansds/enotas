@@ -20,6 +20,8 @@ App de notas, atividades e diagramas para desktop, em Electron, e Android, em We
 - Diagrama é uma nota com o campo `diagrama`, com `nos` e `setas`. O `html` dela guarda só os textos, para a busca.
 - O app e o servidor MCP gravam os mesmos arquivos. Use sempre `armazenamento.js`; no Android, quem grava é `Ponte.java`, no mesmo formato. O app aberto percebe gravações externas com `fs.watch` e atualiza a interface.
 - Ao mudar o formato dos dados, ajuste a interface e o `mcp.js`, e mantenha legíveis as notas existentes.
+- Na sincronização, o celular decide o que muda nos dois lados (`rodada`, em `ui/sincronia.js`) e o computador só atende. Mudanças no formato das mensagens exigem ajustar `sincronia.js` e `Computador.java` e aumentar `versao` no pedido `listar`.
+- A nota do dia tem identificador fixo por dia e grupo (`idDoDia`), igual em `ui/ui.js` e `mcp.js`, para os aparelhos não criarem duas.
 - No `mcp.js`, não escreva em `stdout` (`console.log`): ele é o canal do protocolo.
 
 ## Verificação

@@ -69,6 +69,34 @@ function acompanharPasta() {
   });
 }
 
+// As regras da sincronização ficam na janela, que tem as notas com as edições ainda não gravadas.
+const consultas = new Map();
+let ultimaConsulta = 0;
+const sincronia = require('./sincronia')({
+  arquivo: path.join(app.getPath('userData'), 'sincronia.json'),
+  pastaImagens,
+  tipos: TIPOS,
+  consultarJanela: (pedido) => new Promise((certo, falha) => {
+    const id = ++ultimaConsulta;
+    const limite = setTimeout(() => {
+      consultas.delete(id);
+      falha(new Error('O computador demorou a responder.'));
+    }, 25000);
+    consultas.set(id, { certo, falha, limite });
+    janela.webContents.send('consulta', id, pedido);
+  }),
+});
+ipcMain.on('resposta', (_e, id, erro, resposta) => {
+  const consulta = consultas.get(id);
+  if (!consulta) return;
+  consultas.delete(id);
+  clearTimeout(consulta.limite);
+  if (erro) consulta.falha(new Error(erro));
+  else consulta.certo(resposta);
+});
+ipcMain.on('janela-pronta', () => sincronia.iniciar());
+ipcMain.handle('sincronia', (_e, acao) => sincronia.comandar(acao));
+
 ipcMain.handle('carregar', carregarSemTravar);
 ipcMain.handle('salvar', (_e, nota) => enfileirar(async () => {
   const texto = await salvarSemTravar(nota, () => salvasAoFechar.has(nota.id));

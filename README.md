@@ -7,10 +7,11 @@ Aplicativo de notas, atividades e diagramas para Windows e Android, local e offl
 | Camada | Tecnologia |
 | --- | --- |
 | Desktop | Electron 45 |
-| Android | Java e WebView, sem bibliotecas externas |
+| Android | Java e WebView; ZXing só para ler o QR code do pareamento |
 | Interface | HTML, CSS e JavaScript puros, sem framework nem etapa de build |
 | Diagramas | SVG, com exportação em PNG via canvas |
 | Dados | Arquivos JSON e imagens em disco, sem banco de dados |
+| Sincronização | TCP na rede local com AES-256-GCM; `qrcode-generator` para o QR code |
 | Servidor MCP | Node.js, `@modelcontextprotocol/server` 2.6 e `zod` 4 |
 | Pacotes | npm |
 
@@ -47,13 +48,25 @@ O arquivo gerado é `android\build\outputs\apk\release\notas-release.apk`. Para 
 & "$env:ANDROID_HOME\platform-tools\adb.exe" install -r android\build\outputs\apk\release\notas-release.apk
 ```
 
-- As notas do celular são independentes das do computador e ficam na área privada do app, sem backup. **Desinstalar o app ou limpar os dados dele apaga as notas.**
+- As notas do celular ficam na área privada do app, sem backup, e só chegam ao computador pela sincronização. **Desinstalar o app ou limpar os dados dele apaga as notas.**
 - O APK é assinado com `%USERPROFILE%\.android\debug.keystore`. Guarde uma cópia desse arquivo: sem ele, uma nova versão só instala depois de desinstalar a anterior.
 - Se o Gradle falhar com `PKIX path building failed` por causa do firewall corporativo, faça o Java usar os certificados confiáveis do Windows antes de gerar. O JDK do Android Studio não tem esse suporte; o Temurin tem.
 
 ```powershell
 $env:JAVA_TOOL_OPTIONS = "-Djavax.net.ssl.trustStore=NUL -Djavax.net.ssl.trustStoreType=Windows-ROOT"
 ```
+
+## Sincronização por Wi-Fi
+
+1. No computador, clique em **Sincronizar** e em **Ativar**. Se o Windows perguntar, permita o acesso à rede.
+2. No celular, abra o menu, toque em **Sincronizar** e leia o QR code, ou digite o código mostrado.
+
+Depois disso, as notas são trocadas sozinhas enquanto os dois apps estiverem abertos na mesma rede. A conexão usa a porta 47615 (TCP, e UDP para reencontrar o computador se o endereço dele mudar).
+
+- Quando a mesma nota muda nos dois aparelhos, fica a versão mais recente e a outra é guardada como "(cópia de conflito)". Nas notas de atividades do dia, as atividades são somadas.
+- Uma nota excluída de vez em um aparelho é excluída no outro, a menos que tenha sido alterada nele.
+- Redes corporativas e de visitantes podem bloquear a conexão entre aparelhos. Nesse caso, use o roteador do celular.
+- O código fica em `sincronia.json`, ao lado da pasta `dados`. Quem o tiver, na mesma rede, acessa as notas; **Trocar código** desconecta os celulares.
 
 ## Estrutura
 
@@ -62,9 +75,11 @@ $env:JAVA_TOOL_OPTIONS = "-Djavax.net.ssl.trustStore=NUL -Djavax.net.ssl.trustSt
 | `main.js` | Processo principal: janela, tema, arquivos e IPC |
 | `preload.js` | Ponte entre a interface e o processo principal |
 | `armazenamento.js` | Leitura e gravação das notas, usada pelo app e pelo servidor MCP |
+| `sincronia.js` | Servidor da sincronização e formato das mensagens |
 | `mcp.js` | Servidor MCP |
 | `ui/ui.js` | Navegação, notas e atividades |
 | `ui/diagrama.js` | Editor e exportação de diagramas |
+| `ui/sincronia.js` | Regras da sincronização e telas de pareamento |
 | `ui/android.js` | Ponte e adaptações da interface no Android; não faz nada no desktop |
 | `android/` | Projeto Android, que lê a interface direto de `ui/` |
 

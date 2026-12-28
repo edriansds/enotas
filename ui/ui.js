@@ -32,6 +32,7 @@ const ICONES = {
   claro: '<circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1.1 1.1M11.9 11.9 13 13M3 13l1.1-1.1M11.9 4.1 13 3"/>',
   escuro: '<path d="M13.5 9.6A6 6 0 0 1 6.4 2.5a6 6 0 1 0 7.1 7.1z"/>',
   grupo: '<path d="M8.6 2H14v5.4l-6.3 6.3a1 1 0 0 1-1.4 0L2.3 9.7a1 1 0 0 1 0-1.4z"/><path d="M11.2 4.8h.01"/>',
+  sincronia: '<path d="M13.5 6.5A5.7 5.7 0 0 0 3 5M2.5 9.5A5.7 5.7 0 0 0 13 11M3 2v3h3M13 14v-3h-3"/>',
   pasta: '<path d="M1.5 13V3h4.7l1.5 2h6.8v8z"/>',
 };
 const icone = (qual) => interpretar(`<svg class="icone" viewBox="0 0 16 16" aria-hidden="true">${ICONES[qual]}</svg>`);
@@ -130,6 +131,7 @@ async function persistir() {
     relogio = setTimeout(persistir, 3000);
   } else if (!pendentes.size) {
     marcarEstado('Salvo');
+    agendarSincronia();
   }
 }
 
@@ -142,13 +144,20 @@ window.addEventListener('beforeunload', salvarPendentes);
 // Mudança feita fora do app. Uma edição local ainda não gravada tem prioridade.
 function receberMudanca(recebida) {
   if (pendentes.has(recebida.id) || salvando.has(recebida.id)) return;
-  const nota = Object.assign(notas.get(recebida.id) ?? {}, recebida);
+  const nota = incorporar(recebida);
+  if (estado.vista === 'nota' && estado.id === nota.id && !naLixeira(nota)) return renderMantendo();
+  relogioMudancas ??= setTimeout(mostrarMudancas, 100);
+}
+
+function incorporar(recebida) {
+  const nota = notas.get(recebida.id) ?? {};
+  Object.keys(nota).forEach((campo) => { if (!(campo in recebida)) delete nota[campo]; });
+  Object.assign(nota, recebida);
   notas.set(nota.id, nota);
   // Uma nota não pode ficar abaixo dela mesma.
   for (let n = notas.get(nota.pai); n; n = notas.get(n.pai)) if (n === nota) nota.pai = null;
   registrar(nota);
-  if (estado.vista === 'nota' && estado.id === nota.id && !naLixeira(nota)) return renderMantendo();
-  relogioMudancas ??= setTimeout(mostrarMudancas, 100);
+  return nota;
 }
 
 // Várias mudanças seguidas são mostradas de uma vez.
@@ -391,8 +400,8 @@ function restaurar(nota) {
   gravar(nota, false);
 }
 
-async function apagar(lista) {
-  const todas = [...new Set(lista.flatMap(ramo))];
+async function apagar(lista, comSubnotas = true) {
+  const todas = comSubnotas ? [...new Set(lista.flatMap(ramo))] : lista;
   const imagens = new Set(todas.flatMap((n) => analisar(n).imagens));
   todas.forEach((n) => {
     notas.delete(n.id);
@@ -401,9 +410,12 @@ async function apagar(lista) {
   notas.forEach((n) => analisar(n).imagens.forEach((i) => imagens.delete(i)));
   try {
     await api.excluir(todas.map((n) => n.id), [...imagens]);
+    agendarSincronia();
+    return true;
   } catch {
     todas.forEach((n) => notas.set(n.id, n));
     avisar('Não foi possível excluir. Tente de novo.');
+    return false;
   }
 }
 
@@ -416,10 +428,16 @@ function alternarTarefa({ nota, indice }) {
   render();
 }
 
+// O mesmo dia e grupo dão o mesmo identificador em todos os aparelhos, e a sincronização junta as atividades.
+function idDoDia(dia, grupo) {
+  const id = ['dia', dia, ...[...grupo].map((c) => c.codePointAt(0).toString(36))].join('-');
+  return notas.has(id) ? crypto.randomUUID() : id;
+}
+
 function anotarHoje(texto, grupo = '') {
   const dia = chaveDia(Date.now());
   const nota = ativas().find((n) => n.dia === dia && grupoDe(n) === grupo)
-    ?? criar(null, { dia, titulo: formatoDia.format(new Date()), html: '', grupo });
+    ?? criar(null, { id: idDoDia(dia, grupo), dia, titulo: formatoDia.format(new Date()), html: '', grupo });
   nota.html += el('div', { textContent: texto }).outerHTML.replace('<div', '<div data-tipo="tarefa"');
   gravar(nota);
   render();
@@ -1299,6 +1317,8 @@ function renderTema() {
 temaEscuro.onchange = renderTema;
 renderTema();
 $('tema').onclick = () => api.alternarTema();
+$('sincronia').prepend(icone('sincronia'));
+$('sincronia').onclick = abrirSincronia;
 $('pasta').prepend(icone('pasta'));
 $('pasta').onclick = () => api.abrirPasta();
 let relogioBusca = null;
@@ -1326,4 +1346,5 @@ api.carregar().then(({ notas: lista, falhas }) => {
   notas.forEach((n) => registrar(n));
   render();
   if (falhas.length) avisar(`Não foi possível ler: ${falhas.join(', ')}. Os arquivos continuam na pasta dos dados.`);
+  iniciarSincronia(falhas);
 });

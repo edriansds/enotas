@@ -11,13 +11,22 @@ import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
+import com.google.zxing.PlanarYUVLuminanceSource;
+import com.google.zxing.ReaderException;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
+
 import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -35,6 +44,8 @@ class Ponte {
     private final File pastaImagens;
     // Gravações e exclusões rodam uma por vez, na ordem em que foram pedidas.
     private final ExecutorService fila = Executors.newSingleThreadExecutor();
+    // Separada da fila, para a espera da rede não segurar as gravações.
+    private final ExecutorService rede = Executors.newSingleThreadExecutor();
 
     Ponte(MainActivity tela, WebView web) {
         this.tela = tela;
@@ -72,15 +83,24 @@ class Ponte {
     }
 
     private void enfileirar(int pedido, Callable<?> acao) {
-        fila.execute(() -> {
+        executar(fila, pedido, () -> {
+            acao.call();
+            return null;
+        });
+    }
+
+    private void executar(ExecutorService onde, int pedido, Callable<String> acao) {
+        onde.execute(() -> {
             boolean certo = true;
+            String texto;
             try {
-                acao.call();
+                texto = acao.call();
             } catch (Exception erro) {
-                Log.e("Notas", "Falha ao gravar", erro);
+                Log.e("Notas", "Falha no pedido", erro);
                 certo = false;
+                texto = onde == rede ? erro.getMessage() : null;
             }
-            String resposta = "responder(" + pedido + "," + certo + ")";
+            String resposta = "responder(" + pedido + "," + certo + "," + (texto == null ? "null" : JSONObject.quote(texto)) + ")";
             tela.runOnUiThread(() -> {
                 if (!tela.isDestroyed()) web.evaluateJavascript(resposta, null);
             });
@@ -165,6 +185,49 @@ class Ponte {
             }
             return null;
         });
+    }
+
+    @JavascriptInterface
+    public void pedirAoComputador(int pedido, String pareamento, String mensagem) {
+        executar(rede, pedido, () -> new Computador(pareamento).pedir(mensagem));
+    }
+
+    @JavascriptInterface
+    public void buscarImagem(int pedido, String pareamento, String nome) {
+        executar(rede, pedido, () -> {
+            JSONObject mensagem = new JSONObject().put("acao", "ler-imagem").put("nome", nome);
+            JSONObject resposta = new JSONObject(new Computador(pareamento).pedir(mensagem.toString()));
+            gravar(new AtomicFile(arquivoImagem(nome)), Base64.decode(resposta.getString("base64"), Base64.DEFAULT));
+            return null;
+        });
+    }
+
+    @JavascriptInterface
+    public void enviarImagem(int pedido, String pareamento, String nome) {
+        executar(rede, pedido, () -> {
+            String base64 = Base64.encodeToString(new AtomicFile(arquivoImagem(nome)).readFully(), Base64.NO_WRAP);
+            JSONObject mensagem = new JSONObject().put("acao", "gravar-imagem").put("nome", nome).put("base64", base64);
+            JSONObject resposta = new JSONObject(new Computador(pareamento).pedir(mensagem.toString()));
+            if (resposta.has("erro")) throw new IOException(resposta.getString("erro"));
+            return null;
+        });
+    }
+
+    @JavascriptInterface
+    public String imagens() {
+        return new JSONArray(Arrays.asList(pastaImagens.list())).toString();
+    }
+
+    /** Recebe a imagem em tons de cinza, um byte por ponto; devolve vazio se não houver código nela. */
+    @JavascriptInterface
+    public String lerQr(String cinza, int largura, int altura) {
+        byte[] pontos = Base64.decode(cinza, Base64.DEFAULT);
+        PlanarYUVLuminanceSource imagem = new PlanarYUVLuminanceSource(pontos, largura, altura, 0, 0, largura, altura, false);
+        try {
+            return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(imagem)), Map.of(DecodeHintType.TRY_HARDER, true)).getText();
+        } catch (ReaderException erro) {
+            return "";
+        }
     }
 
     @JavascriptInterface

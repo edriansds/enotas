@@ -1,16 +1,19 @@
 package notas.android;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -22,6 +25,7 @@ import android.widget.FrameLayout;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 import java.util.Map;
 
 public class MainActivity extends Activity {
@@ -29,12 +33,14 @@ public class MainActivity extends Activity {
     // light-dark() e field-sizing, usados na interface, existem a partir desta versão.
     private static final int WEBVIEW_MINIMO = 123;
     private static final int ESCOLHER_IMAGENS = 1;
+    private static final int USAR_CAMERA = 2;
     private static final Map<String, String> TIPOS = Map.of("html", "text/html", "css", "text/css", "js", "text/javascript");
 
     private FrameLayout raiz;
     private WebView web;
     private Ponte ponte;
     private ValueCallback<Uri[]> aoEscolher;
+    private PermissionRequest pedidoCamera;
 
     @Override
     protected void onCreate(Bundle estado) {
@@ -115,7 +121,26 @@ public class MainActivity extends Activity {
         aoEscolher = null;
     }
 
+    @Override
+    public void onRequestPermissionsResult(int pedido, String[] permissoes, int[] resultados) {
+        if (pedido != USAR_CAMERA || pedidoCamera == null) return;
+        if (resultados.length > 0 && resultados[0] == PackageManager.PERMISSION_GRANTED) {
+            pedidoCamera.grant(new String[] { PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+        } else pedidoCamera.deny();
+        pedidoCamera = null;
+    }
+
     private class Arquivos extends WebChromeClient {
+        @Override
+        public void onPermissionRequest(PermissionRequest pedido) {
+            if (!Arrays.equals(pedido.getResources(), new String[] { PermissionRequest.RESOURCE_VIDEO_CAPTURE })) {
+                pedido.deny();
+                return;
+            }
+            pedidoCamera = pedido;
+            requestPermissions(new String[] { Manifest.permission.CAMERA }, USAR_CAMERA);
+        }
+
         @Override
         public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> retorno, FileChooserParams opcoes) {
             if (aoEscolher != null) aoEscolher.onReceiveValue(null);

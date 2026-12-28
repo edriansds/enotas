@@ -10,5 +10,16 @@ contextBridge.exposeInMainWorld('api', {
   aoMudar: (acao) => ipcRenderer.on('mudou', (_e, nota) => acao(nota)),
   exportar: (conteudo, titulo) => ipcRenderer.invoke('exportar', conteudo, titulo),
   alternarTema: () => ipcRenderer.invoke('alternar-tema'),
+  sincronia: (acao) => ipcRenderer.invoke('sincronia', acao),
+  atenderSincronia: (atender) => {
+    ipcRenderer.on('consulta', async (_e, id, pedido) => {
+      try {
+        ipcRenderer.send('resposta', id, '', await atender(pedido));
+      } catch (erro) {
+        ipcRenderer.send('resposta', id, erro.message || 'Falha ao sincronizar', null);
+      }
+    });
+    ipcRenderer.send('janela-pronta');
+  },
   abrirPasta: () => ipcRenderer.invoke('abrir-pasta'),
 });

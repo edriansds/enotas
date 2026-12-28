@@ -139,6 +139,12 @@ function criar(titulo, pai, conteudo, grupo) {
   return nota;
 }
 
+// O mesmo identificador de ui/ui.js, para que as notas do dia criadas em aparelhos diferentes sejam uma só.
+function idDoDia(dia, grupo) {
+  const id = ['dia', dia, ...[...(grupo ?? '').trim()].map((c) => c.codePointAt(0).toString(36))].join('-');
+  return fs.existsSync(path.join(pastaNotas, `${id}.json`)) ? {} : { id };
+}
+
 const tarefasDe = (nota) => linhasDe(nota.html).filter((l) => l.tipo === 'tarefa' && l.texto.trim());
 
 function resumo(nota) {
@@ -314,7 +320,7 @@ function criarServidor() {
     const hoje = new Date();
     const dia = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
     const titulo = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' }).format(hoje);
-    const nota = ler().filter((n) => n.dia === dia).find(doGrupo(grupo ?? '')) ?? criar(titulo, null, { dia, html: '' }, grupo);
+    const nota = ler().filter((n) => n.dia === dia).find(doGrupo(grupo ?? '')) ?? criar(titulo, null, { ...idDoDia(dia, grupo), dia, html: '' }, grupo);
     nota.html += montarLinha({ tipo: 'tarefa', interno: escapar(texto.replace(/\s*\n\s*/g, ' ')) });
     return gravar(nota);
   });

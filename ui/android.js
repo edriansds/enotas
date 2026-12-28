@@ -10,11 +10,11 @@ if (window.Android) {
     pedidos.set(++ultimoPedido, { certo, falha });
     Android[acao](ultimoPedido, ...dados);
   });
-  window.responder = (pedido, certo) => {
+  window.responder = (pedido, certo, resposta) => {
     const { certo: resolver, falha } = pedidos.get(pedido);
     pedidos.delete(pedido);
-    if (certo) resolver();
-    else falha(new Error('Falha ao gravar'));
+    if (certo) resolver(resposta);
+    else falha(new Error(resposta || 'Falha ao gravar'));
   };
 
   const emBase64 = (conteudo) => new Promise((certo, falha) => {
@@ -72,6 +72,15 @@ if (window.Android) {
       avisar('Diagrama salvo na galeria, em Pictures/Notas.');
       return false;
     },
+    imagens: () => JSON.parse(Android.imagens()),
+    pedirAoComputador: async (par, mensagem) => {
+      const resposta = JSON.parse(await pedir('pedirAoComputador', JSON.stringify(par), JSON.stringify(mensagem)));
+      if (resposta.erro) throw new Error(resposta.erro);
+      return resposta;
+    },
+    buscarImagem: (par, nome) => pedir('buscarImagem', JSON.stringify(par), nome),
+    enviarImagem: (par, nome) => pedir('enviarImagem', JSON.stringify(par), nome),
+    lerQr: (cinza, largura, altura) => Android.lerQr(cinza, largura, altura),
     alternarTema: () => {
       localStorage.tema = escuro() ? 'light' : 'dark';
       aplicarTema();
@@ -103,7 +112,7 @@ if (window.Android) {
     document.body.append(el('div', { id: 'cortina', onclick: () => abrirMenu(false) }));
     // Na captura, porque o clique troca os itens da árvore.
     $('lateral').addEventListener('click', (e) => {
-      if (e.target.closest('#menu button, #nova, .item, .mais') && !e.target.closest('button.seta')) {
+      if (e.target.closest('#menu button, #nova, #sincronia, .item, .mais') && !e.target.closest('button.seta')) {
         document.body.classList.remove('menu-aberto');
       }
     }, true);
