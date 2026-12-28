@@ -1,0 +1,25 @@
+plugins {
+    id 'com.android.application' version '8.13.0'
+}
+
+android {
+    namespace 'notas.android'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'notas.android'
+        minSdk 30
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // A interface é a mesma do desktop, lida direto da pasta ui.
+    sourceSets.main.assets.srcDirs = ['../ui']
+    buildFeatures.buildConfig true
+    // Uso pessoal: a chave de depuração do computador basta para instalar.
+    buildTypes.release.signingConfig signingConfigs.debug
+}

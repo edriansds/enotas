@@ -282,3 +282,75 @@ h3 button { margin-left: -8px; font-weight: 600; }
 #ampliada { max-width: 94vw; max-height: 94vh; padding: 0; border: 0; background: none; cursor: zoom-out; }
 #ampliada img { display: block; max-width: 94vw; max-height: 94vh; }
 #ampliada::backdrop { background: rgb(0 0 0 / .8); }
+
+/* Android: a classe é posta por android.js. */
+.android { -webkit-tap-highlight-color: transparent; }
+.android .arrasto, .android #pasta { display: none; }
+.android button { min-height: 40px; }
+.android #lateral { padding-top: 10px; }
+.android #busca { padding: 9px 12px; }
+.android .item, .android .grupo { height: 44px; }
+.android .item .seta, .android .grupo .seta { width: 32px; }
+.android .item .mais, .android .grupo .mais { display: block; padding: 0 14px; font-size: 18px; }
+.android .barra { overflow-x: auto; scrollbar-width: none; }
+.android .barra > * { flex: none; }
+.android .barra .estado { position: sticky; right: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--fundo); }
+.android .corpo { font-size: 16px; }
+.android .cartao .corpo { font-size: 14px; }
+.android .editor > [data-tipo="tarefa"], .android .editor > [data-tipo="lista"] { padding-left: 36px; }
+.android .editor > [data-tipo="tarefa"]::after { width: 21px; height: 21px; line-height: 18px; top: 3px; }
+.android .linha { align-items: center; padding: 2px 0; }
+.android .linha .caixa { position: relative; width: 21px; height: 21px; min-height: 0; margin: 10px 6px 10px 2px; line-height: 18px; }
+.android .linha .caixa::before { content: ""; position: absolute; inset: -11px; }
+.android #sugestoes div { padding: 10px 12px; }
+.android .alca { r: 11px; }
+.android .alvo { stroke-width: 32; }
+
+#cortina { display: none; }
+#topo { display: none; justify-content: space-between; flex: none; padding: 4px 8px; }
+#topo button { padding: 4px 12px; color: var(--destaque); font-weight: 600; }
+#topo button:first-child { color: var(--texto); font-size: 20px; line-height: 1; }
+
+.dialogo {
+  width: min(440px, 92vw);
+  max-height: 86%;
+  padding: 18px;
+  border: 1px solid var(--linha);
+  border-radius: 14px;
+  background: var(--fundo);
+  color: var(--texto);
+}
+.dialogo[open] { display: flex; flex-direction: column; gap: 10px; }
+.dialogo::backdrop { background: rgb(0 0 0 / .5); }
+.dialogo strong { overflow-wrap: anywhere; }
+.dialogo p { margin: 0; color: var(--apoio); }
+.dialogo .acoes { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.dialogo .posicao { margin-right: auto; color: var(--apoio); }
+.destinos { display: grid; min-height: 0; overflow-y: auto; }
+.destinos button { text-align: left; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .android body { grid-template-columns: minmax(0, 1fr); }
+  .android #topo { display: flex; }
+  .android #lateral {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 4;
+    width: min(320px, 86vw);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform .18s, visibility .18s;
+  }
+  .android .menu-aberto #lateral { transform: none; visibility: visible; }
+  .menu-aberto #cortina { display: block; position: fixed; inset: 0; z-index: 3; background: rgb(0 0 0 / .45); }
+  .android #conteudo { padding: 0 16px 40px; }
+  .android #conteudo:has(.quadro) { padding-bottom: 12px; }
+  .android h1, .android .titulo { margin: 4px 0 8px; font-size: 24px; }
+  .android .nova-atividade { flex-direction: column; }
+  .android .grupo-rapida { flex: none; }
+  .android .corpo > [data-nivel="1"] { margin-left: 20px; }
+  .android .corpo > [data-nivel="2"] { margin-left: 40px; }
+  .android .corpo > [data-nivel="3"] { margin-left: 60px; }
+  .android .corpo > [data-nivel="4"] { margin-left: 80px; }
+  .android #aviso { width: max-content; max-width: 92vw; }
+}

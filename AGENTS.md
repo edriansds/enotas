@@ -1,6 +1,6 @@
 # Instruções para agentes
 
-App desktop de notas, atividades e diagramas em Electron. A stack, os comandos e a estrutura dos arquivos estão no [README.md](README.md).
+App de notas, atividades e diagramas para desktop, em Electron, e Android, em WebView. A stack, os comandos e a estrutura dos arquivos estão no [README.md](README.md).
 
 ## Convenções
 
@@ -10,13 +10,15 @@ App desktop de notas, atividades e diagramas em Electron. A stack, os comandos e
 - Na interface, crie elementos com `el()` e `svg()` e use os ícones de `ICONES`, em `ui/ui.js`.
 - Cores vêm das variáveis de `ui/estilo.css`, definidas com `light-dark()`. Toda tela deve funcionar nos dois temas.
 - A CSP bloqueia scripts e estilos embutidos no HTML. Para estilo dinâmico, use classes ou `elemento.style`.
+- A interface é a mesma no desktop e no Android. No Android, `<html>` tem a classe `android`: use-a no CSS e a constante `toque` no JavaScript.
+- Ao mudar `window.api`, ajuste `preload.js` e `main.js` no desktop e `ui/android.js` e `Ponte.java` no Android.
 
 ## Dados
 
 - Cada nota é um JSON com `id`, `pai`, `titulo`, `html`, `ordem`, `criada`, `alterada` e `lixeira`. A nota de atividades do dia também tem `dia`.
 - Em `html`, cada linha é um `<div>` com `data-tipo` (`titulo`, `lista` ou `tarefa`), `data-nivel` e `data-feita` (data de conclusão).
 - Diagrama é uma nota com o campo `diagrama`, com `nos` e `setas`. O `html` dela guarda só os textos, para a busca.
-- O app e o servidor MCP gravam os mesmos arquivos. Use sempre `armazenamento.js`. O app aberto percebe gravações externas com `fs.watch` e atualiza a interface.
+- O app e o servidor MCP gravam os mesmos arquivos. Use sempre `armazenamento.js`; no Android, quem grava é `Ponte.java`, no mesmo formato. O app aberto percebe gravações externas com `fs.watch` e atualiza a interface.
 - Ao mudar o formato dos dados, ajuste a interface e o `mcp.js`, e mantenha legíveis as notas existentes.
 - No `mcp.js`, não escreva em `stdout` (`console.log`): ele é o canal do protocolo.
 

@@ -183,6 +183,7 @@ function criarQuadro(nota) {
   let selecionado = null;
   let gesto = null;
   let clique = null;
+  const dedos = new Map();
   let salvo = JSON.stringify(d);
   const camera = { x: 0, y: 0, z: 1 };
 
@@ -192,7 +193,7 @@ function criarQuadro(nota) {
   }, camada);
   const dica = el('p', {
     className: 'dica',
-    textContent: 'Clique duas vezes para criar uma caixa. Arraste os pontos em volta dela para ligar a outra.',
+    textContent: `${toque ? 'Toque' : 'Clique'} duas vezes para criar uma caixa. Arraste os pontos em volta dela para ligar a outra.`,
   });
   const quadro = el('div', { className: 'quadro' }, tela, dica);
 
@@ -244,6 +245,19 @@ function criarQuadro(nota) {
         svg('circle', { class: 'alca', 'data-alca': '', cx: no.x + x, cy: no.y + y, r: 6 })));
     }
   }
+
+  function aproximar(z, { x, y }) {
+    const novo = Math.max(0.2, Math.min(3, z));
+    camera.x += x * (camera.z - novo);
+    camera.y += y * (camera.z - novo);
+    camera.z = novo;
+  }
+
+  // Dois dedos movem a tela e mudam o zoom.
+  const pinca = () => {
+    const [a, b] = [...dedos.values()];
+    return { clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2, abertura: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1 };
+  };
 
   function guardar(registra) {
     nota.diagrama = d;
@@ -303,9 +317,22 @@ function criarQuadro(nota) {
     campo.style.fontSize = `${14 * camera.z}px`;
     campo.style.maxWidth = `${(LARGURA_TEXTO + 20) * camera.z}px`;
     let aberto = true;
+    // O teclado virtual encolhe a área e cobriria um item na parte de baixo; o desenho sobe enquanto o texto está aberto.
+    let subiu = 0;
+    const teclado = toque && new ResizeObserver(() => {
+      const passou = centro.y * camera.z + camera.y - quadro.clientHeight + 40;
+      if (passou <= 0) return;
+      subiu += passou;
+      camera.y -= passou;
+      campo.style.top = `${centro.y * camera.z + camera.y}px`;
+      posicionarCamera();
+    });
+    if (teclado) teclado.observe(quadro);
     const fechar = () => {
       if (!aberto) return;
       aberto = false;
+      if (teclado) teclado.disconnect();
+      camera.y += subiu;
       campo.remove();
       confirmar();
     };
@@ -345,6 +372,12 @@ function criarQuadro(nota) {
     if (e.button > 1) return;
     tela.focus();
     tela.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch') dedos.set(e.pointerId, e);
+    if (dedos.size > 1) {
+      if (gesto?.moveu) confirmar();
+      gesto = dedos.size === 2 ? { tipo: 'pinca', anterior: pinca() } : null;
+      return desenhar();
+    }
     const ponto = noMundo(e);
     const id = e.target.closest('[data-id]')?.dataset.id;
     if (e.button === 0 && 'alca' in e.target.dataset) {
@@ -358,7 +391,16 @@ function criarQuadro(nota) {
     desenhar();
   });
   tela.addEventListener('pointermove', (e) => {
+    if (dedos.has(e.pointerId)) dedos.set(e.pointerId, e);
     if (!gesto) return;
+    if (gesto.tipo === 'pinca') {
+      const { anterior } = gesto;
+      const atual = gesto.anterior = pinca();
+      camera.x += atual.clientX - anterior.clientX;
+      camera.y += atual.clientY - anterior.clientY;
+      aproximar(camera.z * (atual.abertura / anterior.abertura), noMundo(atual));
+      return posicionarCamera();
+    }
     const ponto = noMundo(e);
     if (gesto.tipo === 'tela') {
       Object.assign(camera, { x: gesto.x + e.clientX, y: gesto.y + e.clientY });
@@ -374,7 +416,13 @@ function criarQuadro(nota) {
   });
   tela.addEventListener('pointerup', (e) => {
     const feito = gesto;
+    const varios = dedos.size > 1 || feito?.tipo === 'pinca';
+    dedos.delete(e.pointerId);
     gesto = null;
+    if (varios) {
+      clique = null;
+      return;
+    }
     if (feito?.tipo === 'ligar') {
       const ponto = noMundo(e);
       const destino = noDe(idSob(e));
@@ -389,13 +437,14 @@ function criarQuadro(nota) {
     const anterior = clique;
     clique = e.button === 0 && feito?.tipo !== 'ligar' && !feito?.moveu ? e : null;
     if (!clique || !anterior || e.timeStamp - anterior.timeStamp > 450
-      || Math.hypot(e.clientX - anterior.clientX, e.clientY - anterior.clientY) > 6) return;
+      || Math.hypot(e.clientX - anterior.clientX, e.clientY - anterior.clientY) > (toque ? 24 : 6)) return;
     clique = null;
     const { x, y } = noMundo(e);
     if (selecionado) editar(selecionado);
     else adicionar('retangulo', x, y);
   });
-  tela.addEventListener('pointercancel', () => {
+  tela.addEventListener('pointercancel', (e) => {
+    dedos.delete(e.pointerId);
     gesto = null;
     confirmar();
   });
@@ -403,11 +452,7 @@ function criarQuadro(nota) {
     e.preventDefault();
     if (quadro.querySelector('textarea')) tela.focus();
     if (e.ctrlKey) {
-      const { x, y } = noMundo(e);
-      const z = Math.max(0.2, Math.min(3, camera.z * Math.exp(-e.deltaY / 500)));
-      camera.x += x * (camera.z - z);
-      camera.y += y * (camera.z - z);
-      camera.z = z;
+      aproximar(camera.z * Math.exp(-e.deltaY / 500), noMundo(e));
     } else {
       camera.x -= e.shiftKey ? e.deltaY : e.deltaX;
       camera.y -= e.shiftKey ? 0 : e.deltaY;
@@ -451,6 +496,7 @@ function criarQuadro(nota) {
     exportar: naTela(() => exportarDiagrama(nota)),
     recarregar,
     desfazerItem: naTela(desfazer),
+    refazerItem: naTela(refazer),
     adicionar: (forma) => {
       const r = tela.getBoundingClientRect();
       adicionar(forma, (r.width / 2 - camera.x) / camera.z, (r.height / 2 - camera.y) / camera.z);

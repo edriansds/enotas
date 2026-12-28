@@ -9,6 +9,8 @@ let editor = null;
 let recarregarQuadro = null;
 let relogio = null;
 let relogioAviso = null;
+// Sem teclado físico nem mouse, atalhos, Tab e arrastar viram botões.
+const toque = document.documentElement.classList.contains('android');
 
 function el(tag, props = {}, ...filhos) {
   const no = Object.assign(document.createElement(tag), props);
@@ -111,28 +113,31 @@ async function persistir() {
   pendentes.clear();
   ids.forEach((id) => salvando.add(id));
   renderLateral();
+  let falhou = false;
   for (const id of ids) {
     const nota = notas.get(id);
     try {
       if (nota) await api.salvar(nota);
     } catch {
       pendentes.add(id);
+      falhou = true;
     }
     salvando.delete(id);
   }
-  if (pendentes.size) {
+  if (falhou) {
     marcarEstado('Não foi possível salvar. Tentando de novo…', true);
     clearTimeout(relogio);
     relogio = setTimeout(persistir, 3000);
-  } else {
+  } else if (!pendentes.size) {
     marcarEstado('Salvo');
   }
 }
 
-window.addEventListener('beforeunload', () => {
+function salvarPendentes() {
   const lista = [...new Set([...pendentes, ...salvando])].map((id) => notas.get(id)).filter(Boolean);
   if (lista.length) api.salvarAgora(lista);
-});
+}
+window.addEventListener('beforeunload', salvarPendentes);
 
 // Mudança feita fora do app. Uma edição local ainda não gravada tem prioridade.
 function receberMudanca(recebida) {
@@ -332,6 +337,7 @@ function definirGrupo(nota, texto) {
 let apertado = false;
 document.addEventListener('pointerdown', () => { apertado = true; }, true);
 document.addEventListener('pointerup', () => { apertado = false; }, true);
+document.addEventListener('pointercancel', () => { apertado = false; }, true);
 function aoSoltar(acao) {
   if (apertado) document.addEventListener('pointerup', () => setTimeout(acao), { once: true });
   else setTimeout(acao);
@@ -434,7 +440,21 @@ function avisar(texto, acao, aoClicar) {
 
 /* Navegação */
 
+const percurso = [];
+function voltar() {
+  while (percurso.length) {
+    const { vista, id } = percurso.pop();
+    if (id ? !notas.has(id) || naLixeira(notas.get(id)) : vista === estado.vista) continue;
+    const { length } = percurso;
+    ir(vista, id);
+    percurso.length = length;
+    return true;
+  }
+  return false;
+}
+
 function ir(vista, id = null) {
+  if (estado.vista !== vista || estado.id !== id) percurso.push({ vista: estado.vista, id: estado.id });
   const anterior = notas.get(estado.id);
   if (anterior && anterior.id !== id && !anterior.titulo.trim() && !analisar(anterior).texto
     && !analisar(anterior).imagens.length && !anterior.diagrama?.nos.length && ramo(anterior).length === 1) apagar([anterior]);
@@ -548,7 +568,7 @@ function itemArvore(nota, nivel, naArvore, temFilhas = false) {
     className: `item n${Math.min(nivel, 5)}${estado.id === nota.id ? ' atual' : ''}`,
     tabIndex: 0,
     title: nome(nota),
-    draggable: naArvore,
+    draggable: naArvore && !toque,
     onclick: () => ir('nota', nota.id),
     onkeydown: (e) => {
       if (e.target === item && e.key === 'Enter') ir('nota', nota.id);
@@ -763,7 +783,7 @@ function vistaCascata() {
     filtroGrupos(),
     lista.length
       ? cascata(lista)
-      : el('p', { className: 'vazia', textContent: estado.grupo === null ? 'Nenhuma nota ainda. Crie a primeira com Ctrl+N.' : 'Nenhuma nota neste grupo.' }));
+      : el('p', { className: 'vazia', textContent: estado.grupo === null ? `Nenhuma nota ainda. Crie a primeira com ${toque ? '+ Nova' : 'Ctrl+N'}.` : 'Nenhuma nota neste grupo.' }));
 }
 
 function vistaDiagramas() {
@@ -805,7 +825,8 @@ function vistaAtividades() {
 
   const rapida = el('input', {
     className: 'rapida',
-    placeholder: `Nova atividade para hoje. Enter para adicionar`,
+    placeholder: `Nova atividade para hoje${toque ? '' : '. Enter para adicionar'}`,
+    enterKeyHint: 'done',
     ariaLabel: 'Nova atividade para hoje',
     onkeydown: (e) => {
       if (e.key === 'Enter') adicionar();
@@ -917,8 +938,10 @@ function vistaNota() {
     onclick: () => descartar(nota),
   });
 
+  const moverNota = toque ? ferramenta('Mover', 'Mudar a posição ou a nota principal', () => dialogoMover(nota)) : null;
+
   if (nota.diagrama) {
-    const { quadro, adicionar, remover, desfazerItem, recarregar, enquadrar, exportar } = criarQuadro(nota);
+    const { quadro, adicionar, remover, desfazerItem, refazerItem, recarregar, enquadrar, exportar } = criarQuadro(nota);
     recarregarQuadro = recarregar;
     return el('div', { className: 'pagina-diagrama' }, trilha, titulo, campoGrupo(nota), el('div', { className: 'barra' },
       ferramenta('+ Caixa', 'Adicionar caixa. Também dá para clicar duas vezes na área', () => adicionar('retangulo')),
@@ -926,9 +949,10 @@ function vistaNota() {
       ferramenta('+ Início/fim', 'Adicionar elipse de início ou fim', () => adicionar('elipse')),
       ferramenta('Remover item', 'Remover o item selecionado (Delete)', remover),
       ferramenta('Desfazer', 'Desfazer (Ctrl+Z). Ctrl+Shift+Z refaz', desfazerItem),
+      toque ? ferramenta('Refazer', 'Refazer', refazerItem) : null,
       ferramenta('Enquadrar', 'Mostrar o diagrama inteiro. Ctrl+roda do mouse muda o zoom', enquadrar),
       ferramenta('Exportar', 'Salvar o diagrama como imagem PNG', exportar),
-      situacao, excluir), quadro);
+      moverNota, situacao, excluir), quadro);
   }
 
   editor = criarEditor(nota);
@@ -937,7 +961,13 @@ function vistaNota() {
     ferramenta('Lista', 'Lista simples (Ctrl+Shift+L)', () => aplicarTipo('lista')),
     ferramenta('Título', 'Título de seção (Ctrl+H)', () => aplicarTipo('titulo')),
     ferramenta('Imagem', 'Inserir imagem. Também dá para colar ou arrastar', escolherImagem),
-    situacao, excluir);
+    ...(toque ? [
+      ferramenta('⇤', 'Diminuir o recuo', () => recuar(linhasSelecionadas(), -1)),
+      ferramenta('⇥', 'Aumentar o recuo', () => recuar(linhasSelecionadas(), 1)),
+      ferramenta('Desfazer', 'Desfazer', desfazer),
+      ferramenta('Refazer', 'Refazer', refazer),
+    ] : []),
+    moverNota, situacao, excluir);
 
   const sub = filhas(nota.id);
   return el('div', { className: 'pagina' },
@@ -999,7 +1029,12 @@ function criarEditor(nota) {
   normalizar(ed);
   sincronizar();
 
-  ed.addEventListener('beforeinput', () => { feitasAntes = new Set(ed.querySelectorAll('[data-feita]')); });
+  ed.addEventListener('beforeinput', (e) => {
+    feitasAntes = new Set(ed.querySelectorAll('[data-feita]'));
+    // O teclado virtual nem sempre informa a tecla no keydown.
+    if (!toque || !e.cancelable || e.isComposing || !['insertParagraph', 'deleteContentBackward'].includes(e.inputType)) return;
+    if (sairDoTipo(linhasSelecionadas()[0], e.inputType === 'insertParagraph')) e.preventDefault();
+  });
   ed.addEventListener('input', (e) => {
     normalizar(ed);
     let converteu = false;
@@ -1014,10 +1049,17 @@ function criarEditor(nota) {
     ed.sincronizar(converteu ? null : digitacao(e));
   });
   ed.addEventListener('keydown', teclaNoEditor);
+  // O espaço da caixa de marcação é o recuo do texto da linha.
+  const tarefaMarcada = (e) => {
+    const linha = e.target.closest('[data-tipo="tarefa"]');
+    return linha && e.clientX - linha.getBoundingClientRect().left <= parseFloat(getComputedStyle(linha).paddingLeft) - 4 ? linha : null;
+  };
+  // Concluir uma tarefa ou ampliar uma imagem não deve abrir o teclado virtual.
+  if (toque) ed.addEventListener('mousedown', (e) => { if (e.target.tagName === 'IMG' || tarefaMarcada(e)) e.preventDefault(); });
   ed.addEventListener('click', (e) => {
     if (e.target.tagName === 'IMG') return ampliar(e.target.src);
-    const linha = e.target.closest('[data-tipo="tarefa"]');
-    if (!linha || e.clientX - linha.getBoundingClientRect().left > 24) return;
+    const linha = tarefaMarcada(e);
+    if (!linha) return;
     alternarLinha(linha);
     ed.sincronizar();
   });
@@ -1132,14 +1174,33 @@ function noInicioDaLinha(linha) {
   return !faixa.toString() && !faixa.cloneContents().querySelector('img');
 }
 
+function definirNivel(linha, nivel) {
+  if (nivel) linha.dataset.nivel = nivel;
+  else delete linha.dataset.nivel;
+}
+
+function recuar(linhas, passo) {
+  linhas.forEach((l) => definirNivel(l, Math.max(0, Math.min(4, (Number(l.dataset.nivel) || 0) + passo))));
+  if (linhas.length) editor.sincronizar();
+}
+
+// Enter na linha vazia, ou Backspace no começo dela, tira primeiro o recuo e depois o tipo.
+function sairDoTipo(linha, enter) {
+  const nivel = Number(linha?.dataset.nivel) || 0;
+  if (!nivel && !linha?.dataset.tipo) return false;
+  if (enter ? linha.textContent || linha.querySelector('img') : !noInicioDaLinha(linha)) return false;
+  if (nivel) definirNivel(linha, nivel - 1);
+  else definirTipo(linha, null);
+  editor.sincronizar();
+  return true;
+}
+
 function teclaNoEditor(e) {
   const linhas = linhasSelecionadas();
   const linha = linhas[0];
   if (!linha || e.isComposing) return;
   const ctrl = e.ctrlKey && !e.altKey;
   const tecla = e.key.toLowerCase();
-  const vazia = !linha.textContent && !linha.querySelector('img');
-  const nivel = Number(linha.dataset.nivel) || 0;
 
   if (ctrl && tecla === 'enter') {
     linhas.filter((l) => l.dataset.tipo === 'tarefa').forEach(alternarLinha);
@@ -1148,17 +1209,11 @@ function teclaNoEditor(e) {
   } else if (ctrl && tecla === 'h') {
     aplicarTipo('titulo');
   } else if (tecla === 'tab') {
-    linhas.forEach((l) => {
-      const n = Math.max(0, Math.min(4, (Number(l.dataset.nivel) || 0) + (e.shiftKey ? -1 : 1)));
-      if (n) l.dataset.nivel = n;
-      else delete l.dataset.nivel;
-    });
-  } else if ((tecla === 'enter' && !e.shiftKey && vazia || tecla === 'backspace' && noInicioDaLinha(linha))
-    && (linha.dataset.tipo || nivel)) {
-    if (nivel) {
-      if (nivel > 1) linha.dataset.nivel = nivel - 1;
-      else delete linha.dataset.nivel;
-    } else definirTipo(linha, null);
+    e.preventDefault();
+    return recuar(linhas, e.shiftKey ? -1 : 1);
+  } else if ((tecla === 'enter' && !e.shiftKey) || tecla === 'backspace') {
+    if (sairDoTipo(linha, tecla === 'enter')) e.preventDefault();
+    return;
   } else return;
   e.preventDefault();
   editor.sincronizar();
@@ -1236,8 +1291,9 @@ document.addEventListener('keydown', (e) => {
 });
 $('nova').onclick = () => criarEAbrir(null);
 const temaEscuro = matchMedia('(prefers-color-scheme: dark)');
+const escuro = () => (document.documentElement.style.colorScheme || (temaEscuro.matches ? 'dark' : 'light')) === 'dark';
 function renderTema() {
-  const proximo = temaEscuro.matches ? 'claro' : 'escuro';
+  const proximo = escuro() ? 'claro' : 'escuro';
   $('tema').replaceChildren(icone(proximo), `Modo ${proximo}`);
 }
 temaEscuro.onchange = renderTema;
