@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src nota: data:">
+  <title>Notas</title>
+  <link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+  <aside id="lateral">
+    <div class="arrasto"></div>
+    <input id="busca" type="search" placeholder="Buscar (Ctrl+K)" aria-label="Buscar notas">
+    <nav id="menu" aria-label="Seções"></nav>
+    <div class="cabecalho">
+      <span>Notas</span>
+      <button id="nova" title="Nova nota (Ctrl+N)">+ Nova</button>
+    </div>
+    <div id="arvore"></div>
+    <button id="tema"></button>
+    <button id="pasta" title="Abrir a pasta onde as notas ficam salvas">Pasta dos dados</button>
+  </aside>
+  <main>
+    <div class="arrasto"></div>
+    <div id="conteudo"></div>
+  </main>
+  <div id="aviso" role="status" hidden></div>
+  <dialog id="ampliada" aria-label="Imagem ampliada"><img alt=""></dialog>
+  <input id="arquivo" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.bmp,.svg,.avif" multiple hidden>
+  <div id="sugestoes" role="listbox" aria-label="Grupos já usados" hidden></div>
+  <script src="diagrama.js"></script>
+  <script src="ui.js"></script>
+</body>
+</html>

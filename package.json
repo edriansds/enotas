@@ -1,0 +1,19 @@
+{
+  "name": "notas",
+  "productName": "Notas",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Notas e atividades, local e offline",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "mcp": "node mcp.js"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "zod": "4.6.7"
+  }
+}

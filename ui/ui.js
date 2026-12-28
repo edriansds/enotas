@@ -1,0 +1,1187 @@
+const $ = (id) => document.getElementById(id);
+const notas = new Map();
+const pendentes = new Set();
+const salvando = new Set();
+const recolhidas = new Set(JSON.parse(localStorage.recolhidas || '[]'));
+const estado = { vista: 'atividades', id: null, dias: 7, grupo: null, grupoNovo: '' };
+let editor = null;
+let recarregarQuadro = null;
+let relogio = null;
+let relogioAviso = null;
+
+function el(tag, props = {}, ...filhos) {
+  const no = Object.assign(document.createElement(tag), props);
+  no.append(...filhos.filter((f) => f != null));
+  return no;
+}
+
+function interpretar(html) {
+  const modelo = document.createElement('template');
+  modelo.innerHTML = html;
+  return modelo.content;
+}
+
+const ICONES = {
+  atividades: '<rect x="2" y="2" width="12" height="12" rx="3"/><path d="m5 8.2 2.1 2.1L11 6"/>',
+  cascata: '<rect x="2" y="2" width="5" height="7" rx="1"/><rect x="9" y="2" width="5" height="4" rx="1"/><rect x="2" y="11" width="5" height="3" rx="1"/><rect x="9" y="8" width="5" height="6" rx="1"/>',
+  diagramas: '<rect x="5" y="1.5" width="6" height="4" rx="1"/><rect x="1.5" y="10.5" width="5" height="4" rx="1"/><rect x="9.5" y="10.5" width="5" height="4" rx="1"/><path d="M8 5.5V8M4 10.5V8h8v2.5"/>',
+  lixeira: '<path d="M2.5 4h11M6 4V2h4v2M4 4l.6 10h6.8L12 4M6.7 7v4M9.3 7v4"/>',
+  claro: '<circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1.1 1.1M11.9 11.9 13 13M3 13l1.1-1.1M11.9 4.1 13 3"/>',
+  escuro: '<path d="M13.5 9.6A6 6 0 0 1 6.4 2.5a6 6 0 1 0 7.1 7.1z"/>',
+  grupo: '<path d="M8.6 2H14v5.4l-6.3 6.3a1 1 0 0 1-1.4 0L2.3 9.7a1 1 0 0 1 0-1.4z"/><path d="M11.2 4.8h.01"/>',
+  pasta: '<path d="M1.5 13V3h4.7l1.5 2h6.8v8z"/>',
+};
+const icone = (qual) => interpretar(`<svg class="icone" viewBox="0 0 16 16" aria-hidden="true">${ICONES[qual]}</svg>`);
+
+const semAcento = (t) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const nome = (n) => n.titulo.trim() || 'Sem título';
+const porOrdem = (a, b) => a.ordem - b.ordem;
+const formatoDia = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' });
+const formatoCurto = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+function chaveDia(data) {
+  const d = new Date(data);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+const analises = new WeakMap();
+function analisar(nota) {
+  const guardada = analises.get(nota);
+  if (guardada?.html === nota.html) return guardada;
+  const raiz = interpretar(nota.html);
+  const analise = {
+    html: nota.html,
+    texto: [...raiz.children].map((l) => l.textContent).join('\n').trim(),
+    imagens: [...raiz.querySelectorAll('img')].map((i) => i.getAttribute('src').split('/').pop()),
+    tarefas: [...raiz.querySelectorAll('[data-tipo="tarefa"]')]
+      .map((l, indice) => ({ nota, indice, texto: l.textContent.trim(), feita: Number(l.dataset.feita) || 0 }))
+      .filter((t) => t.texto),
+  };
+  analises.set(nota, analise);
+  return analise;
+}
+
+function naLixeira(nota) {
+  for (let n = nota; n; n = notas.get(n.pai)) if (n.lixeira) return true;
+  return false;
+}
+const ativas = () => [...notas.values()].filter((n) => !naLixeira(n));
+const filhas = (pai) => [...notas.values()].filter((n) => n.pai === pai && !n.lixeira).sort(porOrdem);
+const ramo = (nota) => [nota, ...[...notas.values()].filter((n) => n.pai === nota.id).flatMap(ramo)];
+
+function ancestrais(nota) {
+  const lista = [];
+  for (let n = notas.get(nota.pai); n; n = notas.get(n.pai)) lista.unshift(n);
+  return lista;
+}
+
+// O grupo fica na nota principal e vale para todas as subnotas. '' é "sem grupo".
+const grupoDe = (nota) => (ancestrais(nota)[0] ?? nota).grupo || '';
+const gruposEmUso = () => [...new Set(filhas(null).map(grupoDe).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+const visiveis = () => ativas().filter((n) => estado.grupo === null || grupoDe(n) === estado.grupo);
+
+/* Gravação */
+
+function marcarEstado(texto, erro = false) {
+  const alvo = document.querySelector('.estado');
+  if (!alvo) return;
+  alvo.textContent = texto;
+  alvo.classList.toggle('erro', erro);
+}
+
+// digitado: { tipo, novo } junta a digitação seguida em um só passo do histórico; false não registra.
+function gravar(nota, conteudoMudou = true, digitado = null) {
+  if (digitado !== false) registrar(nota, digitado);
+  if (conteudoMudou) nota.alterada = Date.now();
+  pendentes.add(nota.id);
+  marcarEstado('Salvando…');
+  clearTimeout(relogio);
+  relogio = setTimeout(persistir, 400);
+}
+
+async function persistir() {
+  const ids = [...pendentes];
+  pendentes.clear();
+  renderLateral();
+  for (const id of ids) {
+    const nota = notas.get(id);
+    if (!nota) continue;
+    salvando.add(id);
+    try {
+      await api.salvar(nota);
+    } catch {
+      pendentes.add(id);
+    }
+    salvando.delete(id);
+  }
+  if (pendentes.size) {
+    marcarEstado('Não foi possível salvar. Tentando de novo…', true);
+    clearTimeout(relogio);
+    relogio = setTimeout(persistir, 3000);
+  } else {
+    marcarEstado('Salvo');
+  }
+}
+
+window.addEventListener('beforeunload', () => {
+  const lista = [...pendentes].map((id) => notas.get(id)).filter(Boolean);
+  if (lista.length) api.salvarAgora(lista);
+});
+
+// Mudança feita fora do app. Uma edição local ainda não gravada tem prioridade.
+function receberMudanca(recebida) {
+  if (pendentes.has(recebida.id) || salvando.has(recebida.id)) return;
+  const nota = Object.assign(notas.get(recebida.id) ?? {}, recebida);
+  notas.set(nota.id, nota);
+  registrar(nota);
+  if (estado.vista === 'nota') {
+    if (naLixeira(notas.get(estado.id))) return ir('cascata');
+    if (estado.id !== nota.id) return renderLateral();
+  }
+  renderMantendo();
+}
+
+// Redesenha sem perder a rolagem nem a atividade que está sendo digitada.
+function renderMantendo() {
+  const rolagem = $('conteudo').scrollTop;
+  const digitado = document.querySelector('.rapida')?.value;
+  const comFoco = document.activeElement.ariaLabel;
+  render();
+  $('conteudo').scrollTop = rolagem;
+  const rapida = document.querySelector('.rapida');
+  if (digitado) rapida.value = digitado;
+  if (comFoco) [...$('conteudo').querySelectorAll('input')].find((i) => i.ariaLabel === comFoco)?.focus();
+}
+
+/* Histórico: cada passo guarda só os campos alterados. Passos de conteúdo pertencem a uma nota;
+   os de organização (mover, agrupar, lixeira) têm nota nula. */
+
+const feitos = [];
+let desfeitos = [];
+const versoes = new Map();
+const CONTEUDO = ['titulo', 'html', 'diagrama'];
+const ORGANIZACAO = ['pai', 'grupo', 'ordem', 'lixeira'];
+const LIMITE_PASSOS = 300;
+let mesmoInstante = false;
+
+const fotografar = (n) => ({
+  titulo: n.titulo,
+  html: n.html,
+  diagrama: n.diagrama && JSON.stringify(n.diagrama),
+  pai: n.pai,
+  grupo: n.grupo || '',
+  ordem: n.ordem,
+  lixeira: n.lixeira,
+});
+
+function registrar(nota, digitado = null) {
+  const antes = versoes.get(nota.id);
+  const depois = fotografar(nota);
+  versoes.set(nota.id, depois);
+  if (!antes) return;
+  [[CONTEUDO, nota.id], [ORGANIZACAO, null]].forEach(([campos, dono]) => {
+    const mudados = campos.filter((c) => antes[c] !== depois[c]);
+    if (!mudados.length) return;
+    const recorte = (foto) => Object.fromEntries(mudados.map((c) => [c, foto[c]]));
+    desfeitos = desfeitos.filter((p) => p.dono !== dono);
+    const agora = Date.now();
+    let passo = feitos.at(-1);
+    const continua = digitado && !digitado.novo && passo?.tipo === digitado.tipo && agora - passo.quando < 800;
+    if (!passo || passo.dono !== dono || !(mesmoInstante || continua)) {
+      passo = { dono, mudancas: new Map() };
+      feitos.push(passo);
+      if (feitos.length > LIMITE_PASSOS) feitos.shift();
+    }
+    const mudanca = passo.mudancas.get(nota.id);
+    passo.mudancas.set(nota.id, {
+      antes: { ...recorte(antes), ...mudanca?.antes },
+      depois: { ...mudanca?.depois, ...recorte(depois) },
+    });
+    passo.tipo = digitado?.tipo;
+    passo.quando = agora;
+    mesmoInstante = true;
+    queueMicrotask(() => { mesmoInstante = false; });
+  });
+}
+
+// Com uma nota aberta, alterações no conteúdo de outras notas ficam de fora.
+function percorrerHistorico(origem, destino, lado) {
+  const indice = origem.findLastIndex((p) => [...p.mudancas.keys()].some((id) => notas.has(id))
+    && (!p.dono || estado.vista !== 'nota' || p.dono === estado.id));
+  if (indice < 0) return;
+  const [passo] = origem.splice(indice, 1);
+  passo.tipo = null;
+  destino.push(passo);
+  const htmlAntes = notas.get(passo.dono)?.html;
+  passo.mudancas.forEach((mudanca, id) => {
+    const nota = notas.get(id);
+    if (!nota) return;
+    const campos = { ...mudanca[lado] };
+    if (campos.diagrama) campos.diagrama = JSON.parse(campos.diagrama);
+    if (campos.pai && !notas.has(campos.pai)) campos.pai = null;
+    Object.assign(nota, campos);
+    versoes.set(id, fotografar(nota));
+    gravar(nota, Boolean(passo.dono));
+  });
+  if (passo.dono && estado.vista === 'nota') return restaurarAberta(passo.mudancas.get(passo.dono)[lado], htmlAntes);
+  if (estado.vista === 'nota' && naLixeira(notas.get(estado.id))) ir('cascata');
+  else renderMantendo();
+  const acao = lado === 'antes' ? 'desfeita' : 'refeita';
+  avisar(passo.dono ? `Alteração ${acao} em "${nome(notas.get(passo.dono))}".` : `Alteração ${acao}.`);
+}
+const desfazer = () => percorrerHistorico(feitos, desfeitos, 'antes');
+const refazer = () => percorrerHistorico(desfeitos, feitos, 'depois');
+
+function restaurarAberta(campos, htmlAntes) {
+  const nota = notas.get(estado.id);
+  if ('titulo' in campos) {
+    const titulo = document.querySelector('.titulo');
+    titulo.value = nota.titulo;
+    titulo.focus();
+  }
+  if (recarregarQuadro) recarregarQuadro();
+  else if ('html' in campos) editor.restaurar(htmlAntes);
+  renderLateral();
+}
+
+// Quantos itens iguais há no começo e no fim das duas listas.
+function iguaisNasPontas(a, b) {
+  const menor = Math.min(a.length, b.length);
+  let comeco = 0;
+  let fim = 0;
+  while (comeco < menor && a[comeco] === b[comeco]) comeco++;
+  while (fim < menor - comeco && a.at(-1 - fim) === b.at(-1 - fim)) fim++;
+  return { comeco, fim };
+}
+
+/* Operações */
+
+function criar(pai = null, dadosIniciais = {}) {
+  const irmas = filhas(pai);
+  const agora = Date.now();
+  const nota = {
+    id: crypto.randomUUID(),
+    pai,
+    titulo: '',
+    html: '<div><br></div>',
+    ordem: pai ? (irmas.at(-1)?.ordem ?? 0) + 1 : (irmas[0]?.ordem ?? 0) - 1,
+    criada: agora,
+    alterada: agora,
+    lixeira: 0,
+    ...dadosIniciais,
+  };
+  notas.set(nota.id, nota);
+  if (pai) recolher(pai, false);
+  gravar(nota);
+  return nota;
+}
+
+function criarEAbrir(pai, dadosIniciais) {
+  const nota = criar(pai, dadosIniciais);
+  ir('nota', nota.id);
+  document.querySelector('.titulo').focus();
+}
+
+const criarDiagrama = (pai, grupo = '') => criarEAbrir(pai, { grupo, html: '', diagrama: { nos: [], setas: [] } });
+
+function recolher(id, sim) {
+  recolhidas[sim ? 'add' : 'delete'](id);
+  localStorage.recolhidas = JSON.stringify([...recolhidas]);
+}
+
+// Reaproveita o nome já usado que só difere em acentos ou maiúsculas.
+function nomeGrupo(texto) {
+  const grupo = texto.trim();
+  return gruposEmUso().find((g) => semAcento(g) === semAcento(grupo)) ?? grupo;
+}
+
+function definirGrupo(nota, texto) {
+  nota.grupo = '';
+  nota.grupo = nomeGrupo(texto);
+  recolher(`grupo:${nota.grupo}`, false);
+  gravar(nota, false);
+  aoSoltar(() => {
+    if (estado.vista === 'atividades') renderMantendo();
+    else renderLateral();
+  });
+}
+
+// Se o campo perdeu o foco por um clique, redesenhar antes de o botão ser solto anularia esse clique.
+let apertado = false;
+document.addEventListener('pointerdown', () => { apertado = true; }, true);
+document.addEventListener('pointerup', () => { apertado = false; }, true);
+function aoSoltar(acao) {
+  if (apertado) document.addEventListener('pointerup', () => setTimeout(acao), { once: true });
+  else setTimeout(acao);
+}
+
+function mover(nota, pai, indice, grupo = '') {
+  const irmas = filhas(pai).filter((n) => n !== nota);
+  irmas.splice(indice ?? irmas.length, 0, nota);
+  nota.pai = pai;
+  nota.grupo = pai ? '' : grupo;
+  irmas.forEach((n, i) => {
+    n.ordem = i;
+    gravar(n, false);
+  });
+  if (pai) recolher(pai, false);
+  render();
+}
+
+function descartar(nota) {
+  nota.lixeira = Date.now();
+  gravar(nota, false);
+  if (estado.vista === 'nota' && naLixeira(notas.get(estado.id))) {
+    if (nota.pai) ir('nota', nota.pai);
+    else ir('cascata');
+  } else render();
+  avisar('Nota movida para a lixeira.', 'Desfazer', () => {
+    restaurar(nota);
+    ir('nota', nota.id);
+  });
+}
+
+function restaurar(nota) {
+  nota.lixeira = 0;
+  const pai = notas.get(nota.pai);
+  if (!pai || naLixeira(pai)) {
+    nota.grupo = grupoDe(nota);
+    nota.pai = null;
+  }
+  gravar(nota, false);
+}
+
+async function apagar(lista) {
+  const todas = [...new Set(lista.flatMap(ramo))];
+  const imagens = new Set(todas.flatMap((n) => analisar(n).imagens));
+  todas.forEach((n) => {
+    notas.delete(n.id);
+    pendentes.delete(n.id);
+  });
+  notas.forEach((n) => analisar(n).imagens.forEach((i) => imagens.delete(i)));
+  try {
+    await api.excluir(todas.map((n) => n.id), [...imagens]);
+  } catch {
+    todas.forEach((n) => notas.set(n.id, n));
+    avisar('Não foi possível excluir. Tente de novo.');
+  }
+}
+
+function alternarTarefa({ nota, indice }) {
+  const raiz = el('template');
+  raiz.innerHTML = nota.html;
+  alternarLinha(raiz.content.querySelectorAll('[data-tipo="tarefa"]')[indice]);
+  nota.html = raiz.innerHTML;
+  gravar(nota);
+  render();
+}
+
+function anotarHoje(texto, grupo = '') {
+  const dia = chaveDia(Date.now());
+  const nota = ativas().find((n) => n.dia === dia && grupoDe(n) === grupo)
+    ?? criar(null, { dia, titulo: formatoDia.format(new Date()), html: '', grupo });
+  nota.html += el('div', { textContent: texto }).outerHTML.replace('<div', '<div data-tipo="tarefa"');
+  gravar(nota);
+  render();
+}
+
+function avisar(texto, acao, aoClicar) {
+  clearTimeout(relogioAviso);
+  $('aviso').replaceChildren(texto, ' ', acao ? el('button', {
+    textContent: acao,
+    onclick: () => {
+      $('aviso').hidden = true;
+      aoClicar();
+    },
+  }) : '');
+  $('aviso').hidden = false;
+  relogioAviso = setTimeout(() => { $('aviso').hidden = true; }, 7000);
+}
+
+/* Navegação */
+
+function ir(vista, id = null) {
+  const anterior = notas.get(estado.id);
+  if (anterior && anterior.id !== id && !anterior.titulo.trim() && !analisar(anterior).texto
+    && !analisar(anterior).imagens.length && !anterior.diagrama?.nos.length && ramo(anterior).length === 1) apagar([anterior]);
+  estado.vista = vista;
+  estado.id = id;
+  if (id) {
+    ancestrais(notas.get(id)).forEach((n) => recolher(n.id, false));
+    recolher(`grupo:${grupoDe(notas.get(id))}`, false);
+  }
+  render();
+  $('conteudo').scrollTop = 0;
+}
+
+function render() {
+  $('sugestoes').hidden = true;
+  if (estado.grupo && !gruposEmUso().includes(estado.grupo)) estado.grupo = null;
+  renderLateral();
+  editor = null;
+  recarregarQuadro = null;
+  const vistas = {
+    nota: vistaNota, atividades: vistaAtividades, cascata: vistaCascata, diagramas: vistaDiagramas, lixeira: vistaLixeira,
+  };
+  $('conteudo').replaceChildren(vistas[estado.vista]());
+}
+
+function renderLateral() {
+  const abertas = ativas().flatMap((n) => analisar(n).tarefas).filter((t) => !t.feita).length;
+  const excluidas = [...notas.values()].filter((n) => n.lixeira).length;
+  const secao = (vista, texto, conta) => el('button', {
+    className: estado.vista === vista ? 'atual' : '',
+    onclick: () => ir(vista),
+  }, icone(vista), texto, el('span', { className: 'conta', textContent: conta || '' }));
+  $('menu').replaceChildren(
+    secao('atividades', 'Atividades', abertas),
+    secao('cascata', 'Cascata'),
+    secao('diagramas', 'Diagramas'),
+    secao('lixeira', 'Lixeira', excluidas),
+  );
+
+  const busca = semAcento($('busca').value.trim());
+  if (busca) {
+    const achadas = ativas()
+      .filter((n) => semAcento(`${n.titulo}\n${analisar(n).texto}`).includes(busca))
+      .sort((a, b) => b.alterada - a.alterada);
+    $('arvore').replaceChildren(...(achadas.length
+      ? achadas.map((n) => itemArvore(n, 0, false))
+      : [el('p', { className: 'vazia', textContent: 'Nenhuma nota encontrada.' })]));
+    return;
+  }
+  const itens = [];
+  const percorrer = (lista, nivel) => lista.forEach((n) => {
+    itens.push(itemArvore(n, nivel, true));
+    if (!recolhidas.has(n.id)) percorrer(filhas(n.id), nivel + 1);
+  });
+  const grupos = gruposEmUso();
+  if (grupos.length) {
+    [...grupos, ''].forEach((grupo) => {
+      const lista = filhas(null).filter((n) => grupoDe(n) === grupo);
+      itens.push(cabecalhoGrupo(grupo, lista.length));
+      if (!recolhidas.has(`grupo:${grupo}`)) percorrer(lista, 0);
+    });
+  } else percorrer(filhas(null), 0);
+  $('arvore').replaceChildren(...itens);
+}
+
+function progresso(nota) {
+  const { tarefas } = analisar(nota);
+  return tarefas.length ? `${tarefas.filter((t) => t.feita).length}/${tarefas.length}` : '';
+}
+
+let arrastada = null;
+function cabecalhoGrupo(grupo, quantidade) {
+  const chave = `grupo:${grupo}`;
+  const fechado = recolhidas.has(chave);
+  const texto = grupo || 'Sem grupo';
+  const cabecalho = el('div', { className: 'grupo' },
+    el('button', {
+      className: 'abrir',
+      title: fechado ? 'Expandir' : 'Recolher',
+      ariaExpanded: String(!fechado),
+      onclick: () => {
+        recolher(chave, !fechado);
+        renderLateral();
+      },
+    }, el('span', { className: 'seta', textContent: fechado ? '▸' : '▾' }), el('span', { className: 'nome', textContent: texto })),
+    el('span', { className: 'conta', textContent: quantidade || '' }),
+    el('button', { className: 'mais', textContent: '+', title: `Nova nota em ${texto}`, onclick: () => criarEAbrir(null, { grupo }) }));
+  cabecalho.ondragover = (e) => {
+    if (!arrastada) return;
+    e.preventDefault();
+    cabecalho.classList.add('dentro');
+  };
+  cabecalho.ondragleave = () => cabecalho.classList.remove('dentro');
+  cabecalho.ondrop = (e) => {
+    e.preventDefault();
+    if (!arrastada) return;
+    recolher(chave, false);
+    mover(arrastada, null, undefined, grupo);
+  };
+  return cabecalho;
+}
+
+function itemArvore(nota, nivel, naArvore) {
+  const temFilhas = naArvore && filhas(nota.id).length > 0;
+  const fechada = recolhidas.has(nota.id);
+  const item = el('div', {
+    className: `item n${Math.min(nivel, 5)}${estado.id === nota.id ? ' atual' : ''}`,
+    tabIndex: 0,
+    title: nome(nota),
+    draggable: naArvore,
+    onclick: () => ir('nota', nota.id),
+    onkeydown: (e) => {
+      if (e.target === item && e.key === 'Enter') ir('nota', nota.id);
+    },
+  },
+  temFilhas ? el('button', {
+    className: 'seta',
+    textContent: fechada ? '▸' : '▾',
+    ariaLabel: fechada ? 'Expandir' : 'Recolher',
+    onclick: (e) => {
+      e.stopPropagation();
+      recolher(nota.id, !fechada);
+      renderLateral();
+    },
+  }) : el('span', { className: 'seta' }),
+  nota.diagrama ? icone('diagramas') : null,
+  el('span', { className: 'nome', textContent: nome(nota) }),
+  el('span', { className: 'conta', textContent: progresso(nota) }),
+  el('button', {
+    className: 'mais',
+    textContent: '+',
+    title: 'Criar subnota',
+    onclick: (e) => {
+      e.stopPropagation();
+      criarEAbrir(nota.id);
+    },
+  }));
+  if (!naArvore) return item;
+
+  const zona = (e) => {
+    const r = item.getBoundingClientRect();
+    const y = (e.clientY - r.top) / r.height;
+    return y < 0.25 ? 'antes' : y > 0.75 ? 'depois' : 'dentro';
+  };
+  const limpar = () => item.classList.remove('antes', 'depois', 'dentro');
+  item.ondragstart = (e) => {
+    arrastada = nota;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', nome(nota));
+  };
+  item.ondragend = () => { arrastada = null; };
+  item.ondragover = (e) => {
+    if (!arrastada || ramo(arrastada).includes(nota)) return;
+    e.preventDefault();
+    limpar();
+    item.classList.add(zona(e));
+  };
+  item.ondragleave = limpar;
+  item.ondrop = (e) => {
+    e.preventDefault();
+    if (!arrastada || ramo(arrastada).includes(nota)) return;
+    const onde = zona(e);
+    if (onde === 'dentro') return mover(arrastada, nota.id);
+    const irmas = filhas(nota.pai).filter((n) => n !== arrastada);
+    mover(arrastada, nota.pai, irmas.indexOf(nota) + (onde === 'depois' ? 1 : 0), nota.grupo);
+  };
+  return item;
+}
+
+/* Vistas */
+
+function filtroGrupos() {
+  const grupos = gruposEmUso();
+  if (!grupos.length) return null;
+  const opcao = (grupo, texto) => el('button', {
+    className: estado.grupo === grupo ? 'atual' : '',
+    ariaPressed: String(estado.grupo === grupo),
+    textContent: texto,
+    onclick: () => {
+      estado.grupo = grupo;
+      estado.grupoNovo = grupo ?? '';
+      render();
+    },
+  });
+  return el('div', { className: 'filtro', role: 'group', ariaLabel: 'Filtrar por grupo' },
+    opcao(null, 'Todas'), ...grupos.map((g) => opcao(g, g)), opcao('', 'Sem grupo'));
+}
+
+// Campo de texto livre que sugere os grupos já usados. aoConfirmar roda quando o campo perde o foco.
+function entradaGrupo({ aoConfirmar, aoEscolher, onkeydown, ...props }) {
+  const lista = $('sugestoes');
+  let marcada = -1;
+  const fechar = () => {
+    lista.hidden = true;
+    campo.ariaExpanded = 'false';
+  };
+  const escolher = (grupo) => {
+    campo.value = grupo;
+    campo.blur();
+    aoEscolher?.();
+  };
+  const marcar = (indice) => {
+    marcada = indice;
+    [...lista.children].forEach((o, i) => { o.ariaSelected = String(i === indice); });
+    lista.children[indice]?.scrollIntoView({ block: 'nearest' });
+  };
+  const abrir = (filtro) => {
+    const grupos = gruposEmUso().filter((g) => semAcento(g).includes(semAcento(filtro.trim())));
+    if (!grupos.length) return fechar();
+    lista.replaceChildren(...grupos.map((g) => {
+      const opcao = el('div', { textContent: g, onclick: () => escolher(g) });
+      opcao.setAttribute('role', 'option');
+      return opcao;
+    }));
+    lista.hidden = false;
+    campo.ariaExpanded = 'true';
+    const r = (campo.closest('.etiqueta') ?? campo).getBoundingClientRect();
+    lista.style.minWidth = `${Math.max(r.width, 180)}px`;
+    lista.style.left = `${Math.min(r.left, innerWidth - lista.offsetWidth - 8)}px`;
+    const abaixo = r.bottom + 4;
+    lista.style.top = `${abaixo + lista.offsetHeight > innerHeight ? r.top - 4 - lista.offsetHeight : abaixo}px`;
+    marcar(-1);
+  };
+  const campo = el('input', {
+    placeholder: 'Adicionar grupo',
+    maxLength: 50,
+    autocomplete: 'off',
+    role: 'combobox',
+    ariaExpanded: 'false',
+    ...props,
+    onfocus: () => abrir(''),
+    onclick: () => { if (lista.hidden) abrir(''); },
+    oninput: () => abrir(campo.value),
+    onblur: () => {
+      fechar();
+      aoConfirmar();
+    },
+    onkeydown: (e) => {
+      if (e.isComposing) return;
+      const passo = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (passo) {
+        e.preventDefault();
+        if (lista.hidden) abrir('');
+        const total = lista.children.length;
+        if (!lista.hidden) marcar(marcada < 0 && passo < 0 ? total - 1 : (marcada + passo + total) % total);
+      } else if (e.key === 'Enter' && !lista.hidden && marcada >= 0) escolher(lista.children[marcada].textContent);
+      else onkeydown(e);
+    },
+  });
+  campo.setAttribute('aria-controls', 'sugestoes');
+  return campo;
+}
+
+function campoGrupo(nota) {
+  if (nota.pai) {
+    return grupoDe(nota) && el('span', { className: 'etiqueta', title: 'Grupo da nota principal' }, icone('grupo'), grupoDe(nota));
+  }
+  const campo = entradaGrupo({
+    value: grupoDe(nota),
+    ariaLabel: `Grupo de ${nome(nota)}`,
+    aoConfirmar: () => {
+      if (campo.value.trim() !== grupoDe(nota)) definirGrupo(nota, campo.value);
+      campo.value = grupoDe(nota);
+    },
+    onkeydown: (e) => {
+      if (!['Enter', 'Escape'].includes(e.key)) return;
+      if (e.key === 'Escape') campo.value = grupoDe(nota);
+      campo.blur();
+    },
+  });
+  return el('label', { className: 'etiqueta', title: 'Grupo da nota' }, icone('grupo'), campo);
+}
+
+function cartao(nota, mostrarPai) {
+  const corpo = el('div', { className: 'corpo' });
+  if (nota.diagrama) corpo.append(miniatura(nota.diagrama) ?? '');
+  else {
+    const linhas = [...document.importNode(interpretar(nota.html), true).children]
+      .filter((l) => l.textContent.trim() || l.querySelector('img'));
+    corpo.append(...linhas.slice(0, 8));
+  }
+  const pai = mostrarPai && notas.get(nota.pai);
+  const rodape = [mostrarPai && grupoDe(nota), pai && `em ${nome(pai)}`, progresso(nota), formatoCurto.format(nota.alterada)];
+  return el('div', {
+    className: 'cartao',
+    tabIndex: 0,
+    role: 'button',
+    onclick: () => ir('nota', nota.id),
+    onkeydown: (e) => { if (e.key === 'Enter') ir('nota', nota.id); },
+  }, el('strong', { textContent: nome(nota) }), corpo,
+  el('footer', { textContent: rodape.filter(Boolean).join(' · ') }));
+}
+
+function vistaCascata() {
+  const lista = visiveis().sort((a, b) => b.alterada - a.alterada);
+  return el('div', { className: 'larga' },
+    el('h1', { textContent: 'Cascata' }),
+    filtroGrupos(),
+    lista.length
+      ? el('div', { className: 'cascata' }, ...lista.map((n) => cartao(n, true)))
+      : el('p', { className: 'vazia', textContent: estado.grupo === null ? 'Nenhuma nota ainda. Crie a primeira com Ctrl+N.' : 'Nenhuma nota neste grupo.' }));
+}
+
+function vistaDiagramas() {
+  const lista = visiveis().filter((n) => n.diagrama).sort((a, b) => b.alterada - a.alterada);
+  return el('div', { className: 'larga' },
+    el('h1', { textContent: 'Diagramas' }),
+    filtroGrupos(),
+    lista.length
+      ? el('div', { className: 'cascata' }, ...lista.map((n) => cartao(n, true)))
+      : el('p', { className: 'vazia', textContent: estado.grupo === null ? 'Nenhum diagrama ainda.' : 'Nenhum diagrama neste grupo.' }),
+    el('button', { className: 'criar', textContent: '+ Novo diagrama', onclick: () => criarDiagrama(null, estado.grupo ?? '') }));
+}
+
+function linhaTarefa(tarefa, comOrigem) {
+  return el('div', { className: 'linha' },
+    el('button', {
+      className: `caixa${tarefa.feita ? ' feita' : ''}`,
+      textContent: tarefa.feita ? '✓' : '',
+      ariaLabel: `${tarefa.feita ? 'Reabrir' : 'Concluir'}: ${tarefa.texto}`,
+      onclick: () => alternarTarefa(tarefa),
+    }),
+    el('span', { className: 'texto', textContent: tarefa.texto }),
+    comOrigem ? el('button', {
+      className: 'origem',
+      textContent: nome(tarefa.nota),
+      onclick: () => ir('nota', tarefa.nota.id),
+    }) : null);
+}
+
+function vistaAtividades() {
+  const comAbertas = visiveis()
+    .map((n) => [n, analisar(n).tarefas.filter((t) => !t.feita)])
+    .filter(([, t]) => t.length)
+    .sort(([a], [b]) => b.alterada - a.alterada);
+  const feitas = visiveis().flatMap((n) => analisar(n).tarefas).filter((t) => t.feita)
+    .sort((a, b) => b.feita - a.feita);
+  const dias = Map.groupBy(feitas, (t) => chaveDia(t.feita));
+  const hoje = chaveDia(Date.now());
+
+  const rapida = el('input', {
+    className: 'rapida',
+    placeholder: `Nova atividade para hoje. Enter para adicionar`,
+    ariaLabel: 'Nova atividade para hoje',
+    onkeydown: (e) => {
+      if (e.key === 'Enter') adicionar();
+    },
+  });
+  const grupoRapida = entradaGrupo({
+    className: 'grupo-rapida',
+    placeholder: 'Grupo (opcional)',
+    ariaLabel: 'Grupo da nova atividade',
+    value: estado.grupoNovo,
+    aoConfirmar: () => { estado.grupoNovo = grupoRapida.value; },
+    aoEscolher: () => rapida.focus(),
+    onkeydown: (e) => {
+      if (e.key === 'Enter') adicionar();
+    },
+  });
+  const adicionar = () => {
+    if (!rapida.value.trim()) return rapida.focus();
+    const texto = rapida.value.trim();
+    rapida.value = '';
+    estado.grupoNovo = nomeGrupo(grupoRapida.value);
+    if (estado.grupo !== null) estado.grupo = estado.grupoNovo;
+    anotarHoje(texto, estado.grupoNovo);
+    document.querySelector('.rapida').focus();
+  };
+  const pagina = el('div', { className: 'pagina' }, el('h1', { textContent: 'Atividades' }), filtroGrupos() ?? '',
+    el('div', { className: 'nova-atividade' }, rapida, grupoRapida),
+    el('h2', { textContent: 'Pendentes' }));
+  if (!comAbertas.length) {
+    pagina.append(el('p', { className: 'vazia', textContent: estado.grupo === null ? 'Nada pendente. As tarefas de todas as notas aparecem aqui.' : 'Nada pendente neste grupo.' }));
+  }
+  comAbertas.forEach(([n, tarefas]) => pagina.append(
+    el('div', { className: 'origem-nota' },
+      el('h3', {}, el('button', { textContent: nome(n), onclick: () => ir('nota', n.id) })), campoGrupo(n)),
+    ...tarefas.map((t) => linhaTarefa(t, false)),
+  ));
+  if (dias.size) pagina.append(el('h2', { textContent: 'Concluídas' }));
+  [...dias].slice(0, estado.dias).forEach(([dia, tarefas]) => pagina.append(
+    el('h3', { textContent: `${dia === hoje ? 'Hoje' : formatoDia.format(tarefas[0].feita)} (${tarefas.length})` }),
+    ...tarefas.map((t) => linhaTarefa(t, true)),
+  ));
+  if (dias.size > estado.dias) {
+    pagina.append(el('button', {
+      textContent: 'Mostrar dias anteriores',
+      onclick: () => {
+        estado.dias += 30;
+        render();
+      },
+    }));
+  }
+  return pagina;
+}
+
+function vistaLixeira() {
+  const lista = [...notas.values()].filter((n) => n.lixeira).sort((a, b) => b.lixeira - a.lixeira);
+  const excluir = async (alvos, mensagem) => {
+    if (!await api.confirmar(mensagem, 'As subnotas e as imagens vão junto. Não é possível desfazer.', 'Excluir')) return;
+    await apagar(alvos);
+    render();
+  };
+  return el('div', { className: 'pagina' },
+    el('h1', { textContent: 'Lixeira' }),
+    lista.length
+      ? el('button', { textContent: 'Esvaziar lixeira', onclick: () => excluir(lista, 'Excluir tudo que está na lixeira?') })
+      : el('p', { className: 'vazia', textContent: 'A lixeira está vazia.' }),
+    ...lista.map((n) => el('div', { className: 'linha' },
+      el('span', { className: 'texto', textContent: nome(n) }),
+      el('button', {
+        textContent: 'Restaurar',
+        onclick: () => {
+          restaurar(n);
+          render();
+        },
+      }),
+      el('button', { textContent: 'Excluir', onclick: () => excluir([n], `Excluir "${nome(n)}" definitivamente?`) }))));
+}
+
+function vistaNota() {
+  const nota = notas.get(estado.id);
+  const titulo = el('input', {
+    className: 'titulo',
+    value: nota.titulo,
+    placeholder: 'Sem título',
+    ariaLabel: 'Título',
+    oninput: (e) => {
+      nota.titulo = titulo.value;
+      gravar(nota, true, digitacao(e));
+    },
+    onkeydown: (e) => {
+      if (e.key !== 'Enter' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      if (editor) cursorNoInicio(editor.firstElementChild);
+      else document.querySelector('.quadro .diagrama').focus();
+    },
+  });
+
+  const ferramenta = (texto, dica, acao) => el('button', {
+    textContent: texto,
+    title: dica,
+    onmousedown: (e) => e.preventDefault(),
+    onclick: acao,
+  });
+  const trilha = el('div', { className: 'trilha' }, ...ancestrais(nota).flatMap((n) => [
+    el('button', { textContent: nome(n), onclick: () => ir('nota', n.id) }), '/']));
+  const situacao = el('span', { className: 'estado', textContent: pendentes.has(nota.id) ? 'Salvando…' : 'Salvo' });
+  const excluir = ferramenta('Excluir', 'Mover para a lixeira', () => descartar(nota));
+
+  if (nota.diagrama) {
+    const { quadro, adicionar, remover, desfazerItem, recarregar, enquadrar, exportar } = criarQuadro(nota);
+    recarregarQuadro = recarregar;
+    return el('div', { className: 'pagina-diagrama' }, trilha, titulo, campoGrupo(nota), el('div', { className: 'barra' },
+      ferramenta('+ Caixa', 'Adicionar caixa. Também dá para clicar duas vezes na área', () => adicionar('retangulo')),
+      ferramenta('+ Decisão', 'Adicionar losango de decisão', () => adicionar('losango')),
+      ferramenta('+ Início/fim', 'Adicionar elipse de início ou fim', () => adicionar('elipse')),
+      ferramenta('Remover item', 'Remover o item selecionado (Delete)', remover),
+      ferramenta('Desfazer', 'Desfazer (Ctrl+Z). Ctrl+Shift+Z refaz', desfazerItem),
+      ferramenta('Enquadrar', 'Mostrar o diagrama inteiro. Ctrl+roda do mouse muda o zoom', enquadrar),
+      ferramenta('Exportar', 'Salvar o diagrama como imagem PNG', exportar),
+      situacao, excluir), quadro);
+  }
+
+  editor = criarEditor(nota);
+  const barra = el('div', { className: 'barra' },
+    ferramenta('Checklist', 'Transformar as linhas em checklist (Ctrl+L)', () => aplicarTipo('tarefa')),
+    ferramenta('Lista', 'Lista simples (Ctrl+Shift+L)', () => aplicarTipo('lista')),
+    ferramenta('Título', 'Título de seção (Ctrl+H)', () => aplicarTipo('titulo')),
+    ferramenta('Imagem', 'Inserir imagem. Também dá para colar ou arrastar', escolherImagem),
+    situacao, excluir);
+
+  const sub = filhas(nota.id);
+  return el('div', { className: 'pagina' },
+    trilha, titulo, campoGrupo(nota), barra, editor,
+    el('h2', { textContent: 'Subnotas' }),
+    el('div', { className: 'cascata' }, ...sub.map((n) => cartao(n, false))),
+    el('button', { className: 'criar', textContent: '+ Subnota', title: 'Ctrl+Shift+N', onclick: () => criarEAbrir(nota.id) }),
+    el('button', { className: 'criar', textContent: '+ Diagrama', onclick: () => criarDiagrama(nota.id) }));
+}
+
+/* Editor: cada linha é um <div>; o tipo, o nível e a conclusão ficam em atributos data-*. */
+
+const digitacao = (e) => ({ tipo: e.inputType, novo: e.data === ' ' || e.inputType === 'insertParagraph' });
+
+function criarEditor(nota) {
+  const ed = el('div', { className: 'corpo editor', contentEditable: 'true', innerHTML: nota.html, spellcheck: false });
+  ed.setAttribute('role', 'textbox');
+  ed.setAttribute('aria-multiline', 'true');
+  ed.setAttribute('aria-label', 'Conteúdo da nota');
+  let feitasAntes = new Set();
+
+  const sincronizar = () => {
+    ed.classList.toggle('vazio', ed.children.length === 1 && !ed.textContent && !ed.querySelector('img, [data-tipo]'));
+    nota.html = ed.innerHTML;
+  };
+  ed.sincronizar = (digitado) => {
+    sincronizar();
+    gravar(nota, true, digitado);
+  };
+  // Repõe o conteúdo e deixa o cursor onde ele mudou.
+  ed.restaurar = (htmlAntes) => {
+    const antigas = [...interpretar(htmlAntes).children];
+    ed.innerHTML = nota.html;
+    normalizar(ed);
+    sincronizar();
+    const linhas = [...ed.children];
+    const { comeco, fim } = iguaisNasPontas(linhas.map((l) => l.outerHTML), antigas.map((l) => l.outerHTML));
+    const trecho = (lista) => lista.slice(comeco, lista.length - fim).map((l) => l.textContent).join('\n');
+    const novo = trecho(linhas);
+    const ultima = linhas.length - fim - 1;
+    let indice = Math.max(0, Math.min(comeco, ultima));
+    let resto = comeco > ultima ? Infinity : novo.length - iguaisNasPontas(novo, trecho(antigas)).fim;
+    while (indice < ultima && resto > linhas[indice].textContent.length) resto -= linhas[indice++].textContent.length + 1;
+    const linha = linhas[indice];
+    ed.focus();
+    getSelection().selectAllChildren(linha);
+    getSelection().collapseToEnd();
+    const textos = document.createTreeWalker(linha, NodeFilter.SHOW_TEXT);
+    while (textos.nextNode()) {
+      const no = textos.currentNode;
+      if (resto <= no.length) {
+        getSelection().collapse(no, resto);
+        break;
+      }
+      resto -= no.length;
+    }
+    linha.scrollIntoView({ block: 'nearest' });
+  };
+  normalizar(ed);
+  sincronizar();
+
+  ed.addEventListener('beforeinput', () => { feitasAntes = new Set(ed.querySelectorAll('[data-feita]')); });
+  ed.addEventListener('input', (e) => {
+    normalizar(ed);
+    let converteu = false;
+    if (!e.inputType.startsWith('history')) {
+      // O navegador copia os atributos ao dividir a linha; a nova não nasce concluída.
+      ed.querySelectorAll('[data-feita]').forEach((l) => { if (!feitasAntes.has(l)) delete l.dataset.feita; });
+      ed.querySelectorAll('[style]').forEach((n) => n.removeAttribute('style'));
+      const linha = linhasSelecionadas()[0];
+      if (e.inputType === 'insertParagraph' && linha?.dataset.tipo === 'titulo') delete linha.dataset.tipo;
+      if (e.data === ' ' && linha && !linha.dataset.tipo) converteu = atalhoDigitado(linha);
+    }
+    ed.sincronizar(converteu ? null : digitacao(e));
+  });
+  ed.addEventListener('keydown', teclaNoEditor);
+  ed.addEventListener('click', (e) => {
+    if (e.target.tagName === 'IMG') return ampliar(e.target.src);
+    const linha = e.target.closest('[data-tipo="tarefa"]');
+    if (!linha || e.clientX - linha.getBoundingClientRect().left > 24) return;
+    alternarLinha(linha);
+    ed.sincronizar();
+  });
+  ed.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const arquivos = imagensDe(e.clipboardData);
+    const texto = e.clipboardData.getData('text/plain');
+    const proprias = [...interpretar(e.clipboardData.getData('text/html')).querySelectorAll('img[src^="nota://"]')];
+    if (texto.trim()) document.execCommand('insertText', false, texto.replace(/\r\n?/g, '\n'));
+    else if (proprias.length) proprias.forEach((i) => inserirImagem(i.getAttribute('src').split('/').pop()));
+    else if (arquivos.length) guardarImagens(arquivos);
+  });
+  ed.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const arquivos = imagensDe(e.dataTransfer);
+    const texto = e.dataTransfer.getData('text/plain');
+    const ponto = document.caretPositionFromPoint(e.clientX, e.clientY);
+    if (ponto && ed.contains(ponto.offsetNode)) getSelection().collapse(ponto.offsetNode, ponto.offset);
+    if (arquivos.length) guardarImagens(arquivos);
+    else if (texto && !arrastada) {
+      ed.focus();
+      document.execCommand('insertText', false, texto);
+    }
+  });
+  // Arrastar conteúdo de dentro do editor o duplicaria, já que o drop é tratado aqui.
+  ed.addEventListener('dragstart', (e) => e.preventDefault());
+  return ed;
+}
+
+function normalizar(ed) {
+  if (!ed.childNodes.length || (ed.childNodes.length === 1 && ed.firstChild.nodeName === 'BR')) {
+    ed.innerHTML = '<div><br></div>';
+    if (ed.isConnected) cursorNoInicio(ed.firstElementChild);
+    return;
+  }
+  [...ed.childNodes].filter((n) => n.nodeName !== 'DIV').forEach((n) => {
+    const selecao = getSelection();
+    const { anchorNode, anchorOffset } = selecao;
+    const linha = el('div');
+    n.replaceWith(linha);
+    linha.append(n);
+    if (anchorNode && linha.contains(anchorNode)) selecao.collapse(anchorNode, anchorOffset);
+  });
+}
+
+function cursorNoInicio(linha) {
+  editor?.focus();
+  getSelection().collapse(linha, 0);
+}
+
+function linhasSelecionadas() {
+  const selecao = getSelection();
+  if (!editor || !selecao.rangeCount || !editor.contains(selecao.anchorNode)) return [];
+  const faixa = selecao.getRangeAt(0);
+  return [...editor.children].filter((l) => faixa.intersectsNode(l));
+}
+
+function alternarLinha(linha) {
+  if (linha.dataset.feita) delete linha.dataset.feita;
+  else linha.dataset.feita = Date.now();
+}
+
+function definirTipo(linha, tipo) {
+  if (tipo !== 'tarefa') delete linha.dataset.feita;
+  if (tipo) linha.dataset.tipo = tipo;
+  else delete linha.dataset.tipo;
+}
+
+function aplicarTipo(tipo) {
+  if (!linhasSelecionadas().length) cursorNoInicio(editor.lastElementChild);
+  const linhas = linhasSelecionadas();
+  const remover = linhas.every((l) => l.dataset.tipo === tipo);
+  linhas.forEach((l) => definirTipo(l, remover ? null : tipo));
+  editor.sincronizar();
+}
+
+function atalhoDigitado(linha) {
+  const selecao = getSelection();
+  const faixa = document.createRange();
+  faixa.setStart(linha, 0);
+  faixa.setEnd(selecao.anchorNode, selecao.anchorOffset);
+  const prefixo = faixa.toString().replace(/\u00a0/g, ' ');
+  const tipo = /^\[ ?\] $/.test(prefixo) ? 'tarefa' : /^[-*] $/.test(prefixo) ? 'lista' : prefixo === '# ' ? 'titulo' : null;
+  if (!tipo) return false;
+  selecao.removeAllRanges();
+  selecao.addRange(faixa);
+  document.execCommand('delete');
+  const atual = linhasSelecionadas()[0];
+  if (atual) definirTipo(atual, tipo);
+  return true;
+}
+
+function noInicioDaLinha(linha) {
+  const selecao = getSelection();
+  if (!selecao.isCollapsed) return false;
+  const faixa = document.createRange();
+  faixa.setStart(linha, 0);
+  faixa.setEnd(selecao.anchorNode, selecao.anchorOffset);
+  return !faixa.toString() && !faixa.cloneContents().querySelector('img');
+}
+
+function teclaNoEditor(e) {
+  const linhas = linhasSelecionadas();
+  const linha = linhas[0];
+  if (!linha || e.isComposing) return;
+  const ctrl = e.ctrlKey && !e.altKey;
+  const tecla = e.key.toLowerCase();
+  const vazia = !linha.textContent && !linha.querySelector('img');
+  const nivel = Number(linha.dataset.nivel) || 0;
+
+  if (ctrl && tecla === 'enter') {
+    linhas.filter((l) => l.dataset.tipo === 'tarefa').forEach(alternarLinha);
+  } else if (ctrl && tecla === 'l') {
+    aplicarTipo(e.shiftKey ? 'lista' : 'tarefa');
+  } else if (ctrl && tecla === 'h') {
+    aplicarTipo('titulo');
+  } else if (tecla === 'tab') {
+    linhas.forEach((l) => {
+      const n = Math.max(0, Math.min(4, (Number(l.dataset.nivel) || 0) + (e.shiftKey ? -1 : 1)));
+      if (n) l.dataset.nivel = n;
+      else delete l.dataset.nivel;
+    });
+  } else if ((tecla === 'enter' && !e.shiftKey && vazia || tecla === 'backspace' && noInicioDaLinha(linha))
+    && (linha.dataset.tipo || nivel)) {
+    if (nivel) {
+      if (nivel > 1) linha.dataset.nivel = nivel - 1;
+      else delete linha.dataset.nivel;
+    } else definirTipo(linha, null);
+  } else return;
+  e.preventDefault();
+  editor.sincronizar();
+}
+
+/* Imagens */
+
+const extensaoDe = (arquivo) => (arquivo.name.includes('.') ? arquivo.name.split('.').pop() : arquivo.type.split('/')[1]).toLowerCase();
+const imagensDe = (transferencia) => [...transferencia.files].filter((f) => f.type.startsWith('image/'));
+
+async function guardarImagens(arquivos) {
+  const alvo = editor;
+  const selecao = getSelection();
+  const faixa = alvo.contains(selecao.anchorNode) ? selecao.getRangeAt(0).cloneRange() : null;
+  const nomes = [];
+  for (const arquivo of arquivos) {
+    try {
+      nomes.push(await api.imagem(await arquivo.arrayBuffer(), extensaoDe(arquivo)));
+    } catch {
+      avisar(`Não foi possível inserir "${arquivo.name}". Use PNG, JPG, GIF, WebP, BMP, SVG ou AVIF.`);
+    }
+  }
+  if (!nomes.length || editor !== alvo) return;
+  alvo.focus();
+  if (faixa) {
+    selecao.removeAllRanges();
+    selecao.addRange(faixa);
+  } else {
+    selecao.selectAllChildren(alvo.lastElementChild);
+    selecao.collapseToEnd();
+  }
+  nomes.forEach(inserirImagem);
+}
+
+function inserirImagem(nomeArquivo) {
+  document.execCommand('insertHTML', false, `<img src="nota://imagem/${nomeArquivo}" alt="">`);
+  document.execCommand('insertParagraph');
+}
+
+function escolherImagem() {
+  $('arquivo').value = '';
+  $('arquivo').click();
+}
+$('arquivo').onchange = () => guardarImagens([...$('arquivo').files]);
+
+function ampliar(src) {
+  $('ampliada').firstElementChild.src = src;
+  $('ampliada').showModal();
+}
+$('ampliada').onclick = () => $('ampliada').close();
+
+/* Janela */
+
+$('sugestoes').onmousedown = (e) => e.preventDefault();
+$('conteudo').addEventListener('scroll', () => { $('sugestoes').hidden = true; });
+
+document.addEventListener('dragover', (e) => {
+  if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+});
+document.addEventListener('drop', (e) => e.preventDefault());
+document.addEventListener('keydown', (e) => {
+  if (!e.ctrlKey || e.altKey) return;
+  const tecla = e.key.toLowerCase();
+  if (tecla === 'n') criarEAbrir(e.shiftKey && estado.vista === 'nota' ? estado.id : null);
+  else if (tecla === 'k' || tecla === 'f') $('busca').select();
+  else if (tecla === 'z' || tecla === 'y') {
+    // Os outros campos de texto usam o desfazer do próprio navegador.
+    const campo = document.activeElement;
+    if (campo.matches('input:not(.titulo), textarea') && (campo.value || !campo.matches('.rapida'))) return;
+    if (tecla === 'y' || e.shiftKey) refazer();
+    else desfazer();
+  }
+  else return;
+  e.preventDefault();
+});
+$('nova').onclick = () => criarEAbrir(null);
+const temaEscuro = matchMedia('(prefers-color-scheme: dark)');
+function renderTema() {
+  const proximo = temaEscuro.matches ? 'claro' : 'escuro';
+  $('tema').replaceChildren(icone(proximo), `Modo ${proximo}`);
+}
+temaEscuro.onchange = renderTema;
+renderTema();
+$('tema').onclick = () => api.alternarTema();
+$('pasta').prepend(icone('pasta'));
+$('pasta').onclick = () => api.abrirPasta();
+$('busca').oninput = renderLateral;
+$('busca').onkeydown = (e) => {
+  if (e.key === 'Enter') document.querySelector('#arvore .item')?.click();
+  if (e.key === 'Escape') {
+    $('busca').value = '';
+    renderLateral();
+  }
+};
+
+document.execCommand('defaultParagraphSeparator', false, 'div');
+api.aoMudar(receberMudanca);
+api.carregar().then(({ notas: lista, falhas }) => {
+  lista.forEach((n) => notas.set(n.id, n));
+  // Uma nota cujo pai não pôde ser lido volta para a raiz em vez de sumir da lista.
+  notas.forEach((n) => { if (n.pai && !notas.has(n.pai)) n.pai = null; });
+  notas.forEach((n) => registrar(n));
+  render();
+  if (falhas.length) avisar(`Não foi possível ler: ${falhas.join(', ')}. Os arquivos continuam na pasta dos dados.`);
+});

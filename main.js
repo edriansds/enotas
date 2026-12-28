@@ -1,0 +1,145 @@
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, shell } = require('electron');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const TIPOS = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+  webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml', avif: 'image/avif',
+};
+
+if (process.env.NOTAS_DADOS) app.setPath('userData', process.env.NOTAS_DADOS);
+const dados = path.join(app.getPath('userData'), 'dados');
+const pastaNotas = path.join(dados, 'notas');
+const pastaImagens = path.join(dados, 'imagens');
+const arquivoTema = path.join(app.getPath('userData'), 'tema');
+let janela;
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'nota', privileges: { standard: true, secure: true } }]);
+
+const { arquivoNota, salvar: salvarNoDisco, ler, carregar } = require('./armazenamento')(pastaNotas);
+
+const gravadas = new Map();
+const salvar = (nota) => { gravadas.set(nota.id, salvarNoDisco(nota)); };
+
+// Repassa à janela o que outro programa (o servidor MCP) gravou; o que o próprio app gravou é ignorado.
+function acompanharPasta() {
+  const esperas = new Map();
+  fs.watch(pastaNotas, (_evento, nome) => {
+    if (!nome?.endsWith('.json')) return;
+    clearTimeout(esperas.get(nome));
+    esperas.set(nome, setTimeout(() => {
+      esperas.delete(nome);
+      if (!fs.existsSync(path.join(pastaNotas, nome))) return;
+      try {
+        const { texto, nota } = ler(nome);
+        if (gravadas.get(nota.id) === texto || janela.isDestroyed()) return;
+        gravadas.delete(nota.id);
+        janela.webContents.send('mudou', nota);
+      } catch {
+        // Arquivo inválido: o app continua com a versão que já tinha.
+      }
+    }, 100));
+  });
+}
+
+ipcMain.handle('carregar', carregar);
+ipcMain.handle('salvar', (_e, nota) => salvar(nota));
+ipcMain.on('salvar-agora', (e, notas) => {
+  try {
+    notas.forEach(salvar);
+    e.returnValue = true;
+  } catch (erro) {
+    dialog.showErrorBox('Notas', `Não foi possível salvar as últimas alterações.\n\n${erro.message}`);
+    e.returnValue = false;
+  }
+});
+ipcMain.handle('confirmar', async (_e, mensagem, detalhe, acao) => {
+  const { response } = await dialog.showMessageBox(janela, {
+    type: 'warning', message: mensagem, detail: detalhe, buttons: [acao, 'Cancelar'], defaultId: 1, cancelId: 1,
+  });
+  return response === 0;
+});
+ipcMain.handle('excluir', (_e, ids, imagens) => {
+  ids.forEach((id) => fs.rmSync(arquivoNota(id), { force: true }));
+  imagens.forEach((nome) => fs.rmSync(path.join(pastaImagens, path.basename(nome)), { force: true }));
+});
+ipcMain.handle('imagem', (_e, conteudo, extensao) => {
+  if (!TIPOS[extensao]) throw new Error('Formato de imagem não aceito');
+  const nome = `${crypto.randomUUID()}.${extensao}`;
+  fs.writeFileSync(path.join(pastaImagens, nome), Buffer.from(conteudo));
+  return nome;
+});
+ipcMain.handle('exportar', async (_e, conteudo, titulo) => {
+  const arquivo = `${titulo.replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').slice(0, 100)}.png`;
+  const { filePath } = await dialog.showSaveDialog(janela, {
+    title: 'Exportar diagrama',
+    defaultPath: path.join(app.getPath('pictures'), arquivo),
+    filters: [{ name: 'Imagem PNG', extensions: ['png'] }],
+  });
+  if (filePath) await fs.promises.writeFile(filePath, Buffer.from(conteudo));
+  return Boolean(filePath);
+});
+ipcMain.handle('alternar-tema', () => {
+  nativeTheme.themeSource = nativeTheme.shouldUseDarkColors ? 'light' : 'dark';
+  fs.writeFileSync(arquivoTema, nativeTheme.themeSource);
+});
+ipcMain.handle('abrir-pasta', () => shell.openPath(dados));
+
+function coresDaBarra() {
+  return nativeTheme.shouldUseDarkColors
+    ? { color: '#1b1c1e', symbolColor: '#a3a6ab', height: 40 }
+    : { color: '#ffffff', symbolColor: '#63676e', height: 40 };
+}
+
+function abrirJanela() {
+  janela = new BrowserWindow({
+    width: 1180,
+    height: 780,
+    minWidth: 720,
+    minHeight: 480,
+    show: false,
+    icon: path.join(__dirname, 'icone.ico'),
+    backgroundColor: coresDaBarra().color,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: coresDaBarra(),
+    // Sem backgroundThrottling: false, a janela oculta demora a salvar e pode sobrescrever o que o servidor MCP gravou.
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), spellcheck: false, backgroundThrottling: false },
+  });
+  janela.once('ready-to-show', () => janela.show());
+  janela.webContents.on('will-navigate', (e) => e.preventDefault());
+  janela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  janela.loadFile(path.join(__dirname, 'ui', 'index.html'));
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (janela.isMinimized()) janela.restore();
+    // O Windows pode negar o foco e só piscar a barra de tarefas; ficar no topo por um instante traz a janela à frente.
+    janela.setAlwaysOnTop(true);
+    janela.focus();
+    janela.setAlwaysOnTop(false);
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.whenReady().then(() => {
+    fs.mkdirSync(pastaNotas, { recursive: true });
+    fs.mkdirSync(pastaImagens, { recursive: true });
+    Menu.setApplicationMenu(null);
+    const tema = fs.existsSync(arquivoTema) && fs.readFileSync(arquivoTema, 'utf8');
+    if (tema === 'light' || tema === 'dark') nativeTheme.themeSource = tema;
+    protocol.handle('nota', async (req) => {
+      const nome = path.basename(new URL(req.url).pathname);
+      try {
+        const conteudo = await fs.promises.readFile(path.join(pastaImagens, nome));
+        return new Response(conteudo, { headers: { 'content-type': TIPOS[path.extname(nome).slice(1)] } });
+      } catch {
+        return new Response(null, { status: 404 });
+      }
+    });
+    nativeTheme.on('updated', () => janela.setTitleBarOverlay(coresDaBarra()));
+    abrirJanela();
+    acompanharPasta();
+  });
+}
