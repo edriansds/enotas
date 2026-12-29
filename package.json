@@ -7,14 +7,36 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "mcp": "node mcp.js"
+    "mcp": "node mcp.js",
+    "lint": "eslint .",
+    "test": "node --test testes/*.test.js",
+    "gerar-exe": "electron-builder --win nsis --publish never"
   },
   "devDependencies": {
-    "electron": "45.8.2"
+    "@eslint/js": "10.0.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "eslint": "10.17.0",
+    "globals": "17.15.1"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.6.0",
     "qrcode-generator": "2.0.4",
     "zod": "4.6.7"
+  },
+  "build": {
+    "appId": "notas.desktop",
+    "files": [
+      "*.js",
+      "!eslint.config.js",
+      "ui/",
+      "icone.ico"
+    ],
+    "win": {
+      "icon": "icone.ico"
+    },
+    "nsis": {
+      "artifactName": "Notas-Setup-${version}.${ext}"
+    }
   }
 }

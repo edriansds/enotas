@@ -26,7 +26,7 @@ App de notas, atividades e diagramas para desktop, em Electron, e Android, em We
 
 ## Verificação
 
-- Não há testes automatizados nem lint. Confira a sintaxe com `node --check <arquivo>` e teste a mudança no app.
+- Rode `npm run lint` e `npm test`, que só cobre `armazenamento.js`, e teste a mudança no app.
 - Nunca teste com as notas reais. Defina `NOTAS_DADOS` com uma pasta temporária antes de abrir o app ou o servidor MCP:
 
 ```powershell

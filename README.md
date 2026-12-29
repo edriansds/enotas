@@ -56,6 +56,24 @@ O arquivo gerado é `android\build\outputs\apk\release\notas-release.apk`. Para 
 $env:JAVA_TOOL_OPTIONS = "-Djavax.net.ssl.trustStore=NUL -Djavax.net.ssl.trustStoreType=Windows-ROOT"
 ```
 
+## GitHub Actions
+
+| Workflow | Quando roda | O que faz |
+| --- | --- | --- |
+| Verificar | A cada push na `main` | Lint e testes do JavaScript; build e lint do Android |
+| Gerar APK | Manual | Gera o `notas-release.apk` |
+| Gerar EXE | Manual | Gera o instalador do Windows, sem assinatura digital |
+
+Para gerar, abra **Actions**, escolha o workflow e clique em **Run workflow** na `main`. O arquivo fica em **Artifacts**, na página da execução.
+
+O APK exige o segredo `ANDROID_KEYSTORE_BASE64` (em **Settings > Secrets and variables > Actions**), com a mesma chave usada no computador, para atualizar o app já instalado. Este comando copia o valor:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\.android\debug.keystore")) | Set-Clipboard
+```
+
+No computador, use `npm run lint`, `npm test` e `npm run gerar-exe` (o instalador sai em `dist\`).
+
 ## Sincronização por Wi-Fi
 
 1. No computador, clique em **Sincronizar** e em **Ativar**. Se o Windows perguntar, permita o acesso à rede.
@@ -81,6 +99,7 @@ Depois disso, as notas são trocadas sozinhas enquanto os dois apps estiverem ab
 | `ui/diagrama.js` | Editor e exportação de diagramas |
 | `ui/sincronia.js` | Regras da sincronização e telas de pareamento |
 | `ui/android.js` | Ponte e adaptações da interface no Android; não faz nada no desktop |
+| `testes/` | Testes automatizados, com o `node:test` |
 | `android/` | Projeto Android, que lê a interface direto de `ui/` |
 
 ## Dados

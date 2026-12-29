@@ -1,0 +1,24 @@
+name: Gerar EXE
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  exe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run gerar-exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: notas-exe
+          path: dist/*.exe
+          if-no-files-found: error
