@@ -45,6 +45,8 @@ npm run mcp
 | Alt+← e Alt+→ | Voltar e avançar entre as telas visitadas |
 | Ctrl+1 a Ctrl+4 | Abrir Atividades, Cascata, Diagramas e Lixeira |
 | Ctrl+B | Recolher ou abrir a barra lateral. Para mudar a largura, arraste a borda dela, até metade da janela; dois cliques voltam ao padrão |
+| Ctrl++, Ctrl+- e Ctrl+0 | Aumentar, diminuir e restaurar o zoom do app. Ctrl+roda do mouse fora do texto faz o mesmo |
+| Ctrl+Shift+> e Ctrl+Shift+< | Aumentar e diminuir só o texto das notas e dos arquivos. Também com Ctrl+roda sobre o texto ou em A− e A+ |
 | Alt+↑ e Alt+↓ | Mover as linhas selecionadas |
 | Ctrl+Z, Ctrl+Y ou Ctrl+Shift+Z | Desfazer e refazer |
 | Ctrl+L, Ctrl+Shift+L, Ctrl+H | Checklist, lista e título |
@@ -130,6 +132,8 @@ O seletor acima da busca (no Android, a barra inferior) alterna entre **Notas** 
 | `mcp.js` | Servidor MCP |
 | `ui/ui.js` | Navegação, notas e atividades |
 | `ui/atalhos.js` | Atalhos de teclado do desktop |
+| `ui/modal.js` | Janela modal única: diálogos, confirmações e pedido de nome |
+| `ui/zoom.js` | Zoom do app e do texto |
 | `ui/diagrama.js` | Editor e exportação de diagramas |
 | `ui/sincronia.js` | Regras da sincronização e telas de pareamento |
 | `ui/arquivos.js` | Modo Arquivos: abas, edição e localizar |

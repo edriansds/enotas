@@ -249,26 +249,6 @@ function teclaNoExplorador(e) {
 
 /* Ações */
 
-function pedirNome(titulo, valor, botao) {
-  return new Promise((pronto) => {
-    const campo = el('input', { value: valor, ariaLabel: 'Nome', spellcheck: false });
-    const formulario = el('form', {
-      className: 'pedir-nome',
-      onsubmit: (e) => {
-        e.preventDefault();
-        dialogo.close(campo.value.trim());
-      },
-    }, el('strong', { textContent: titulo }), campo, el('div', { className: 'acoes' },
-      el('button', { type: 'button', textContent: 'Cancelar', onclick: () => dialogo.close() }),
-      el('button', { className: 'criar', textContent: botao })));
-    const dialogo = abrirDialogo(formulario);
-    dialogo.addEventListener('close', () => pronto(dialogo.returnValue));
-    const ponto = valor.lastIndexOf('.');
-    campo.focus();
-    campo.setSelectionRange(0, ponto > 0 ? ponto : valor.length);
-  });
-}
-
 function pastaMarcada() {
   const item = linhas.find((l) => l.caminho === marcada && !l.recente);
   if (!item) return raizAberta.caminho;
@@ -325,7 +305,7 @@ async function renomearItem(item) {
 
 async function excluirItem(item) {
   const detalhe = toque ? 'O arquivo será excluído do aparelho. Não dá para desfazer.' : 'Vai para a Lixeira do Windows.';
-  if (!await api.confirmar(`Excluir ${item.nome}?`, detalhe, 'Excluir')) return;
+  if (!await confirmar(`Excluir ${item.nome}?`, detalhe, 'Excluir')) return;
   try {
     const pai = paiDe(item.caminho);
     await api.excluirArquivo(item.caminho);

@@ -89,9 +89,9 @@ function desenharCursores() {
     const r = f.getClientRects()[0] ?? f.startContainer.getBoundingClientRect?.();
     if (!r) return [];
     const cursor = el('span');
-    cursor.style.left = `${r.left - origem.left + (f.startContainer.nodeType === Node.TEXT_NODE ? 0 : parseFloat(getComputedStyle(f.startContainer).paddingLeft) || 0)}px`;
+    cursor.style.left = `${r.left - origem.left + (f.startContainer.nodeType === Node.TEXT_NODE ? 0 : (parseFloat(getComputedStyle(f.startContainer).paddingLeft) || 0) * zoomTexto)}px`;
     cursor.style.top = `${r.top - origem.top}px`;
-    cursor.style.height = `${Math.min(r.height, 24)}px`;
+    cursor.style.height = `${Math.min(r.height, 24 * zoomTexto)}px`;
     return cursor;
   }));
 }

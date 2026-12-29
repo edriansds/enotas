@@ -165,7 +165,7 @@ function removerAba(caminho) {
 }
 
 async function fecharAba(caminho) {
-  if (naoSalvo(caminho) && !await api.confirmar(`Fechar ${abertos.get(caminho).nome}?`,
+  if (naoSalvo(caminho) && !await confirmar(`Fechar ${abertos.get(caminho).nome}?`,
     'As alterações não salvas serão perdidas.', 'Fechar')) return;
   if (abertos.has(caminho)) removerAba(caminho);
 }
@@ -187,7 +187,7 @@ async function salvarArquivo(arquivo, substituir = false) {
     const { conflito, alterado } = await api.gravarArquivo(arquivo.caminho, conteudoDe(arquivo), substituir ? 0 : arquivo.alterado);
     if (conflito) {
       arquivo.salvando = false;
-      if (await api.confirmar(`${arquivo.nome} mudou fora do app`, 'Salvar agora substitui o que o outro programa gravou.', 'Substituir')) {
+      if (await confirmar(`${arquivo.nome} mudou fora do app`, 'Salvar agora substitui o que o outro programa gravou.', 'Substituir')) {
         await salvarArquivo(arquivo, true);
       }
       return;
@@ -236,14 +236,14 @@ function trocarConteudo(arquivo, lido) {
 }
 
 async function descartarAlteracoes(arquivo) {
-  if (!await api.confirmar(`Descartar as alterações em ${arquivo.nome}?`, 'O arquivo volta ao que está gravado.', 'Descartar')) return;
+  if (!await confirmar(`Descartar as alterações em ${arquivo.nome}?`, 'O arquivo volta ao que está gravado.', 'Descartar')) return;
   const lido = await carregarArquivo(arquivo.caminho);
   if (lido) trocarConteudo(arquivo, lido);
 }
 
 async function tirarDaLista({ caminho, nome }) {
   if (naoSalvo(caminho)
-    && !await api.confirmar(`Tirar ${nome} da lista?`, 'As alterações não salvas serão perdidas.', 'Tirar')) return;
+    && !await confirmar(`Tirar ${nome} da lista?`, 'As alterações não salvas serão perdidas.', 'Tirar')) return;
   esquecer(caminho);
 }
 
@@ -419,7 +419,7 @@ function paginaArquivo(arquivo) {
       quebrar,
       botaoExcluir('Excluir', { title: 'Excluir o arquivo', onclick: () => excluirItem(arquivo) })),
     arquivo.campo,
-    el('div', { className: 'rodape' }, arquivo.detalhe, arquivo.situacao));
+    el('div', { className: 'rodape' }, arquivo.detalhe, controleZoom(), arquivo.situacao));
   preencherSituacao(arquivo);
   return pagina;
 }

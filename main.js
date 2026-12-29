@@ -118,12 +118,6 @@ ipcMain.on('salvar-agora', (e, notas) => {
     e.returnValue = false;
   }
 });
-ipcMain.handle('confirmar', async (_e, mensagem, detalhe, acao) => {
-  const { response } = await dialog.showMessageBox(janela, {
-    type: 'warning', message: mensagem, detail: detalhe, buttons: [acao, 'Cancelar'], defaultId: 1, cancelId: 1,
-  });
-  return response === 0;
-});
 ipcMain.handle('excluir', (_e, ids, imagens) => enfileirar(async () => {
   for (const id of ids) await fs.promises.rm(arquivoNota(id), { force: true });
   for (const nome of imagens) await fs.promises.rm(path.join(pastaImagens, path.basename(nome)), { force: true });
