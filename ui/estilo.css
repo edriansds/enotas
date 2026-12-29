@@ -27,6 +27,9 @@ body {
   font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 
+.sem-lateral { grid-template-columns: minmax(0, 1fr); }
+.sem-lateral #lateral { display: none; }
+
 button, input { font: inherit; color: inherit; }
 button { background: none; border: 0; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
 button:hover { background: var(--sutil); }

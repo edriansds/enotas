@@ -1,4 +1,4 @@
-/* Seleção de ocorrências (Ctrl+D) e busca dentro da nota (Ctrl+F), só no desktop. */
+/* Atalhos de teclado do desktop: ocorrências (Ctrl+D), busca na nota (Ctrl+F), notas e janela. */
 
 // As duas trocas mantêm o tamanho do texto, para as posições continuarem valendo no original.
 const trocarLetras = (texto, troca) => texto.replace(/[^\x00-\x7f]/g, (c) => {
@@ -329,14 +329,59 @@ function fecharLocalizar(voltarAoEditor = false) {
   getSelection().addRange(faixa);
 }
 
-/* Excluir pelo teclado */
+/* Notas e janela */
 
 // Depois de um clique na árvore, a nota aberta é a selecionada e nenhum elemento tem o foco.
-function excluirPelaTecla(e, nota) {
-  if (toque || e.key !== 'Delete' || e.repeat || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+function teclaNaNota(e, nota) {
+  if (toque || !['Delete', 'F2'].includes(e.key) || e.repeat || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
   if (e.target !== e.currentTarget && e.target !== document.body) return;
   if (!nota || naLixeira(nota) || document.querySelector('dialog[open]')) return;
   e.preventDefault();
   e.stopPropagation();
-  descartar(nota);
+  if (e.key === 'Delete') return descartar(nota);
+  if (estado.id !== nota.id) ir('nota', nota.id);
+  document.querySelector('.titulo').select();
+}
+
+// Muda de lugar a linha vizinha, e não as selecionadas, para a seleção ficar como está.
+function moverLinhas(linhas, paraCima, repetida) {
+  const vizinha = paraCima ? linhas[0].previousElementSibling : linhas.at(-1).nextElementSibling;
+  if (!vizinha) return;
+  if (varias()) desagrupar();
+  if (paraCima) linhas.at(-1).after(vizinha);
+  else linhas[0].before(vizinha);
+  editor.sincronizar({ tipo: 'moverLinhas', novo: !repetida });
+  mostrarFaixa(paraCima ? linhas[0] : linhas.at(-1));
+}
+
+function recolherLateral(sim) {
+  if (document.body.classList.contains('sem-lateral') === sim) return;
+  document.body.classList.toggle('sem-lateral', sim);
+  if (agrupadas) desenharCursores();
+  if (sim) avisar('Barra lateral recolhida. Ctrl+B abre de novo.', 'Abrir', () => recolherLateral(false));
+  else $('aviso').hidden = true;
+}
+
+// Devolve true quando a tecla é um atalho daqui.
+function atalhoDaJanela(e) {
+  if (toque || e.defaultPrevented || e.shiftKey || e.metaKey || document.querySelector('dialog[open]')) return false;
+  const tecla = e.key.toLowerCase();
+  if (e.altKey && !e.ctrlKey && ['arrowleft', 'arrowright'].includes(tecla)) {
+    if (tecla === 'arrowleft') voltar();
+    else avancar();
+    return true;
+  }
+  if (tecla === 'f2' && !e.ctrlKey && !e.altKey && estado.vista === 'nota') {
+    document.querySelector('.titulo').select();
+    return true;
+  }
+  if (!e.ctrlKey || e.altKey) return false;
+  const vista = { 1: 'atividades', 2: 'cascata', 3: 'diagramas', 4: 'lixeira' }[tecla];
+  if (vista) {
+    if (estado.vista !== vista) ir(vista);
+    return true;
+  }
+  if (tecla !== 'b') return false;
+  if (!e.repeat) recolherLateral(!document.body.classList.contains('sem-lateral'));
+  return true;
 }

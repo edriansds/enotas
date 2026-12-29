@@ -459,20 +459,29 @@ function avisar(texto, acao, aoClicar) {
 /* Navegação */
 
 const percurso = [];
-function voltar() {
-  while (percurso.length) {
-    const { vista, id } = percurso.pop();
-    if (id ? !notas.has(id) || naLixeira(notas.get(id)) : vista === estado.vista) continue;
-    const { length } = percurso;
-    ir(vista, id);
-    percurso.length = length;
+const adiante = [];
+function percorrerVistas(origem, destino) {
+  while (origem.length) {
+    const { vista, id } = origem.pop();
+    if (id ? id === estado.id || !notas.has(id) || naLixeira(notas.get(id)) : vista === estado.vista) continue;
+    destino.push({ vista: estado.vista, id: estado.id });
+    mostrarVista(vista, id);
     return true;
   }
   return false;
 }
+const voltar = () => percorrerVistas(percurso, adiante);
+const avancar = () => percorrerVistas(adiante, percurso);
 
 function ir(vista, id = null) {
-  if (estado.vista !== vista || estado.id !== id) percurso.push({ vista: estado.vista, id: estado.id });
+  if (estado.vista !== vista || estado.id !== id) {
+    percurso.push({ vista: estado.vista, id: estado.id });
+    adiante.length = 0;
+  }
+  mostrarVista(vista, id);
+}
+
+function mostrarVista(vista, id) {
   const anterior = notas.get(estado.id);
   if (anterior && anterior.id !== id && !anterior.titulo.trim() && !analisar(anterior).texto
     && !analisar(anterior).imagens.length && !anterior.diagrama?.nos.length && ramo(anterior).length === 1) apagar([anterior]);
@@ -591,7 +600,7 @@ function itemArvore(nota, nivel, naArvore, temFilhas = false) {
     onclick: () => ir('nota', nota.id),
     onkeydown: (e) => {
       if (e.target === item && e.key === 'Enter') ir('nota', nota.id);
-      else excluirPelaTecla(e, nota);
+      else teclaNaNota(e, nota);
     },
   },
   temFilhas ? el('button', {
@@ -770,7 +779,7 @@ function cartao(nota, mostrarPai) {
     onclick: () => ir('nota', nota.id),
     onkeydown: (e) => {
       if (e.key === 'Enter') ir('nota', nota.id);
-      else excluirPelaTecla(e, nota);
+      else teclaNaNota(e, nota);
     },
   }, el('strong', { textContent: nome(nota) }), corpo,
   el('footer', { textContent: rodape.filter(Boolean).join(' · ') }));
@@ -1232,6 +1241,10 @@ function teclaNoEditor(e) {
     e.preventDefault();
     return selecionarOcorrencia(e.shiftKey);
   }
+  if (!toque && e.altKey && !e.ctrlKey && !e.shiftKey && ['arrowup', 'arrowdown'].includes(tecla)) {
+    e.preventDefault();
+    return moverLinhas(linhas, tecla === 'arrowup', e.repeat);
+  }
   if (tecla === 'escape') {
     if (varias()) {
       getSelection().collapseToEnd();
@@ -1318,12 +1331,16 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     return percorrerAchadas(e.shiftKey ? -1 : 1);
   }
-  if (e.target === document.body && estado.vista === 'nota') excluirPelaTecla(e, notas.get(estado.id));
+  if (e.target === document.body && estado.vista === 'nota') teclaNaNota(e, notas.get(estado.id));
+  if (atalhoDaJanela(e)) return e.preventDefault();
   if (!e.ctrlKey || e.altKey) return;
   const tecla = e.key.toLowerCase();
   if (tecla === 'n') criarEAbrir(e.shiftKey && estado.vista === 'nota' ? estado.id : null);
   else if (tecla === 'f' && !e.shiftKey && editor && !toque) abrirLocalizar();
-  else if (tecla === 'k' || tecla === 'f') $('busca').select();
+  else if (tecla === 'k' || tecla === 'f') {
+    recolherLateral(false);
+    $('busca').select();
+  }
   else if (tecla === 'z' || tecla === 'y') {
     // Os outros campos de texto usam o desfazer do próprio navegador.
     const campo = document.activeElement;
