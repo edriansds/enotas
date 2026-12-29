@@ -21,7 +21,7 @@ body {
   margin: 0;
   height: 100vh;
   display: grid;
-  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-columns: min(var(--largura-lateral, 264px), 50vw) minmax(0, 1fr);
   background: var(--fundo);
   color: var(--texto);
   font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -39,6 +39,7 @@ button:disabled { opacity: .45; cursor: default; background: none; }
 .arrasto { height: 40px; flex: none; -webkit-app-region: drag; }
 
 #lateral {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -46,6 +47,18 @@ button:disabled { opacity: .45; cursor: default; background: none; }
   background: var(--lateral);
   border-right: 1px solid var(--linha);
 }
+#divisor {
+  position: absolute;
+  inset: 0 -4px 0 auto;
+  z-index: 3;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+#divisor::after { content: ""; position: absolute; inset: 0 3px; }
+#divisor:hover::after, #divisor:active::after, #divisor:focus-visible::after { background: var(--destaque); }
+#divisor:focus-visible { outline: 0; }
 #modo { display: flex; gap: 2px; margin-bottom: 10px; padding: 2px; border-radius: 8px; background: var(--sutil); }
 #modo button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 3px 8px; color: var(--apoio); }
 #modo .atual { background: var(--fundo); color: var(--texto); font-weight: 600; }
@@ -372,7 +385,7 @@ h3 button { margin-left: -8px; font-weight: 600; }
 
 /* Android: a classe é posta por android.js. */
 .android { -webkit-tap-highlight-color: transparent; }
-.android .arrasto, .android #pasta { display: none; }
+.android .arrasto, .android #pasta, .android #divisor { display: none; }
 .android button { min-height: 40px; }
 .android body { grid-template-rows: minmax(0, 1fr) auto; }
 .android #modo { grid-column: 1 / -1; margin: 0; padding: 4px 8px; border-top: 1px solid var(--linha); border-radius: 0; background: var(--lateral); }

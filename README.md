@@ -44,7 +44,7 @@ npm run mcp
 | F2 | Renomear a nota aberta ou selecionada. No diagrama, edita o item selecionado |
 | Alt+← e Alt+→ | Voltar e avançar entre as telas visitadas |
 | Ctrl+1 a Ctrl+4 | Abrir Atividades, Cascata, Diagramas e Lixeira |
-| Ctrl+B | Recolher ou abrir a barra lateral |
+| Ctrl+B | Recolher ou abrir a barra lateral. Para mudar a largura, arraste a borda dela, até metade da janela; dois cliques voltam ao padrão |
 | Alt+↑ e Alt+↓ | Mover as linhas selecionadas |
 | Ctrl+Z, Ctrl+Y ou Ctrl+Shift+Z | Desfazer e refazer |
 | Ctrl+L, Ctrl+Shift+L, Ctrl+H | Checklist, lista e título |
