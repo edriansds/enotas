@@ -174,7 +174,14 @@ function renderMantendo() {
   const rolagem = $('conteudo').scrollTop;
   const digitado = document.querySelector('.rapida')?.value;
   const comFoco = document.activeElement.ariaLabel;
+  const noDiagrama = document.activeElement.matches('.quadro .diagrama');
+  const cursor = document.activeElement === editor && lerCursor();
   render();
+  if (noDiagrama) document.querySelector('.quadro .diagrama')?.focus();
+  if (cursor && editor) {
+    editor.focus({ preventScroll: true });
+    porCursor(editor.children[Math.min(cursor.indice, editor.children.length - 1)], cursor.posicao);
+  }
   $('conteudo').scrollTop = rolagem;
   const rapida = document.querySelector('.rapida');
   if (digitado) rapida.value = digitado;
@@ -459,20 +466,29 @@ function avisar(texto, acao, aoClicar) {
 /* Navegação */
 
 const percurso = [];
-function voltar() {
-  while (percurso.length) {
-    const { vista, id } = percurso.pop();
-    if (id ? !notas.has(id) || naLixeira(notas.get(id)) : vista === estado.vista) continue;
-    const { length } = percurso;
-    ir(vista, id);
-    percurso.length = length;
+const adiante = [];
+function percorrerVistas(origem, destino) {
+  while (origem.length) {
+    const { vista, id } = origem.pop();
+    if (id ? id === estado.id || !notas.has(id) || naLixeira(notas.get(id)) : vista === estado.vista) continue;
+    destino.push({ vista: estado.vista, id: estado.id });
+    mostrarVista(vista, id);
     return true;
   }
   return false;
 }
+const voltar = () => percorrerVistas(percurso, adiante);
+const avancar = () => percorrerVistas(adiante, percurso);
 
 function ir(vista, id = null) {
-  if (estado.vista !== vista || estado.id !== id) percurso.push({ vista: estado.vista, id: estado.id });
+  if (estado.vista !== vista || estado.id !== id) {
+    percurso.push({ vista: estado.vista, id: estado.id });
+    adiante.length = 0;
+  }
+  mostrarVista(vista, id);
+}
+
+function mostrarVista(vista, id) {
   const anterior = notas.get(estado.id);
   if (anterior && anterior.id !== id && !anterior.titulo.trim() && !analisar(anterior).texto
     && !analisar(anterior).imagens.length && !anterior.diagrama?.nos.length && ramo(anterior).length === 1) apagar([anterior]);
@@ -489,6 +505,7 @@ function ir(vista, id = null) {
 
 function render() {
   $('sugestoes').hidden = true;
+  desagrupar();
   if (estado.grupo && !gruposEmUso().includes(estado.grupo)) estado.grupo = null;
   renderLateral();
   editor = null;
@@ -497,9 +514,17 @@ function render() {
     nota: vistaNota, atividades: vistaAtividades, cascata: vistaCascata, diagramas: vistaDiagramas, lixeira: vistaLixeira,
   };
   $('conteudo').replaceChildren(vistas[estado.vista]());
+  atualizarLocalizar();
 }
 
+// Recriar a lista tiraria o foco do item, e o Delete passaria a valer para a nota aberta.
 function renderLateral() {
+  const comFoco = document.activeElement.matches('.item') && document.activeElement.dataset.id;
+  desenharLateral();
+  if (comFoco) $('arvore').querySelector(`[data-id="${CSS.escape(comFoco)}"]`)?.focus({ preventScroll: true });
+}
+
+function desenharLateral() {
   const abertas = ativas().flatMap((n) => analisar(n).tarefas).filter((t) => !t.feita).length;
   const excluidas = [...notas.values()].filter((n) => n.lixeira).length;
   const secao = (vista, texto, conta) => el('button', {
@@ -590,6 +615,7 @@ function itemArvore(nota, nivel, naArvore, temFilhas = false) {
     onclick: () => ir('nota', nota.id),
     onkeydown: (e) => {
       if (e.target === item && e.key === 'Enter') ir('nota', nota.id);
+      else teclaNaNota(e, nota);
     },
   },
   temFilhas ? el('button', {
@@ -614,6 +640,7 @@ function itemArvore(nota, nivel, naArvore, temFilhas = false) {
       criarEAbrir(nota.id);
     },
   }));
+  item.dataset.id = nota.id;
   if (!naArvore) return item;
 
   const zona = (e) => {
@@ -766,7 +793,10 @@ function cartao(nota, mostrarPai) {
     tabIndex: 0,
     role: 'button',
     onclick: () => ir('nota', nota.id),
-    onkeydown: (e) => { if (e.key === 'Enter') ir('nota', nota.id); },
+    onkeydown: (e) => {
+      if (e.key === 'Enter') ir('nota', nota.id);
+      else teclaNaNota(e, nota);
+    },
   }, el('strong', { textContent: nome(nota) }), corpo,
   el('footer', { textContent: rodape.filter(Boolean).join(' · ') }));
 }
@@ -1010,6 +1040,7 @@ function criarEditor(nota) {
   const sincronizar = () => {
     ed.classList.toggle('vazio', ed.children.length === 1 && !ed.textContent && !ed.querySelector('img, [data-tipo]'));
     nota.html = ed.innerHTML;
+    if (ed === editor) atualizarLocalizar();
   };
   ed.sincronizar = (digitado) => {
     sincronizar();
@@ -1031,23 +1062,14 @@ function criarEditor(nota) {
     while (indice < ultima && resto > linhas[indice].textContent.length) resto -= linhas[indice++].textContent.length + 1;
     const linha = linhas[indice];
     ed.focus();
-    getSelection().selectAllChildren(linha);
-    getSelection().collapseToEnd();
-    const textos = document.createTreeWalker(linha, NodeFilter.SHOW_TEXT);
-    while (textos.nextNode()) {
-      const no = textos.currentNode;
-      if (resto <= no.length) {
-        getSelection().collapse(no, resto);
-        break;
-      }
-      resto -= no.length;
-    }
+    porCursor(linha, resto);
     linha.scrollIntoView({ block: 'nearest' });
   };
   normalizar(ed);
   sincronizar();
 
   ed.addEventListener('beforeinput', (e) => {
+    if (editarAgrupadas(e)) return e.preventDefault();
     feitasAntes = new Set(ed.querySelectorAll('[data-feita]'));
     // O teclado virtual nem sempre informa a tecla no keydown.
     if (!toque || !e.cancelable || e.isComposing || !['insertParagraph', 'deleteContentBackward'].includes(e.inputType)) return;
@@ -1085,6 +1107,7 @@ function criarEditor(nota) {
     e.preventDefault();
     const arquivos = imagensDe(e.clipboardData);
     const texto = e.clipboardData.getData('text/plain');
+    if (colarNasAgrupadas(texto)) return;
     const proprias = [...interpretar(e.clipboardData.getData('text/html')).querySelectorAll('img[src^="nota://"]')];
     if (texto.trim()) document.execCommand('insertText', false, texto.replace(/\r\n?/g, '\n'));
     else if (proprias.length) proprias.forEach((i) => inserirImagem(i.getAttribute('src').split('/').pop()));
@@ -1126,6 +1149,28 @@ function normalizar(ed) {
 function cursorNoInicio(linha) {
   editor?.focus();
   getSelection().collapse(linha, 0);
+}
+
+// Posição do cursor em número da linha e em caracteres dentro dela, para repô-lo depois de redesenhar.
+function lerCursor() {
+  const linha = linhasSelecionadas()[0];
+  if (!linha) return null;
+  const { startContainer, startOffset } = getSelection().getRangeAt(0);
+  const faixa = document.createRange();
+  faixa.setStart(linha, 0);
+  if (linha.contains(startContainer)) faixa.setEnd(startContainer, startOffset);
+  return { indice: [...editor.children].indexOf(linha), posicao: faixa.toString().length };
+}
+
+function porCursor(linha, posicao) {
+  getSelection().selectAllChildren(linha);
+  getSelection().collapseToEnd();
+  const textos = document.createTreeWalker(linha, NodeFilter.SHOW_TEXT);
+  while (textos.nextNode()) {
+    const no = textos.currentNode;
+    if (posicao <= no.length) return getSelection().collapse(no, posicao);
+    posicao -= no.length;
+  }
 }
 
 function linhasSelecionadas() {
@@ -1220,6 +1265,23 @@ function teclaNoEditor(e) {
   const ctrl = e.ctrlKey && !e.altKey;
   const tecla = e.key.toLowerCase();
 
+  if (!toque && ctrl && tecla === 'd') {
+    e.preventDefault();
+    return selecionarOcorrencia(e.shiftKey);
+  }
+  if (!toque && e.altKey && !e.ctrlKey && !e.shiftKey && ['arrowup', 'arrowdown'].includes(tecla)) {
+    e.preventDefault();
+    return moverLinhas(linhas, tecla === 'arrowup', e.repeat);
+  }
+  if (tecla === 'escape') {
+    if (varias()) {
+      getSelection().collapseToEnd();
+      desagrupar();
+    } else fecharLocalizar();
+    return;
+  }
+  // Com várias ocorrências, quem trata essas teclas é o beforeinput.
+  if (varias() && !ctrl && ['enter', 'backspace'].includes(tecla)) return;
   if (ctrl && tecla === 'enter') {
     linhas.filter((l) => l.dataset.tipo === 'tarefa').forEach(alternarLinha);
   } else if (ctrl && tecla === 'l') {
@@ -1293,10 +1355,20 @@ document.addEventListener('dragover', (e) => {
 });
 document.addEventListener('drop', (e) => e.preventDefault());
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'F3' && localizar) {
+    e.preventDefault();
+    return percorrerAchadas(e.shiftKey ? -1 : 1);
+  }
+  if (e.target === document.body && estado.vista === 'nota') teclaNaNota(e, notas.get(estado.id));
+  if (atalhoDaJanela(e)) return e.preventDefault();
   if (!e.ctrlKey || e.altKey) return;
   const tecla = e.key.toLowerCase();
   if (tecla === 'n') criarEAbrir(e.shiftKey && estado.vista === 'nota' ? estado.id : null);
-  else if (tecla === 'k' || tecla === 'f') $('busca').select();
+  else if (tecla === 'f' && !e.shiftKey && editor && !toque) abrirLocalizar();
+  else if (tecla === 'k' || tecla === 'f') {
+    recolherLateral(false);
+    $('busca').select();
+  }
   else if (tecla === 'z' || tecla === 'y') {
     // Os outros campos de texto usam o desfazer do próprio navegador.
     const campo = document.activeElement;

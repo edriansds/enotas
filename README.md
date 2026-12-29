@@ -30,6 +30,27 @@ O servidor MCP usa stdio e normalmente é iniciado pelo cliente de LLM. Para ini
 npm run mcp
 ```
 
+## Atalhos no computador
+
+| Atalho | Ação |
+| --- | --- |
+| Ctrl+N | Nova nota |
+| Ctrl+Shift+N | Nova subnota da nota aberta |
+| Ctrl+K | Buscar em todas as notas |
+| Ctrl+F | Buscar na nota aberta. Enter ou F3 avança, com Shift volta, Esc fecha. Fora de uma nota de texto, busca em todas |
+| Ctrl+D | Selecionar a palavra do cursor e, a cada vez, juntar a próxima ocorrência. Digitar, apagar e colar vale para todas; Enter ou Esc encerra |
+| Ctrl+Shift+D | Selecionar todas as ocorrências de uma vez |
+| Delete | Mover para a lixeira a nota selecionada na lista ou nos cartões, fora da edição de texto. No diagrama, remove o item selecionado |
+| F2 | Renomear a nota aberta ou selecionada. No diagrama, edita o item selecionado |
+| Alt+← e Alt+→ | Voltar e avançar entre as telas visitadas |
+| Ctrl+1 a Ctrl+4 | Abrir Atividades, Cascata, Diagramas e Lixeira |
+| Ctrl+B | Recolher ou abrir a barra lateral |
+| Alt+↑ e Alt+↓ | Mover as linhas selecionadas |
+| Ctrl+Z, Ctrl+Y ou Ctrl+Shift+Z | Desfazer e refazer |
+| Ctrl+L, Ctrl+Shift+L, Ctrl+H | Checklist, lista e título |
+| Ctrl+Enter | Concluir ou reabrir a tarefa |
+| Tab, Shift+Tab | Aumentar e diminuir o recuo |
+
 ## Android
 
 Requer Android 11 ou superior, com o Android System WebView na versão 123 ou superior (atualizado pela Play Store).
@@ -96,6 +117,7 @@ Depois disso, as notas são trocadas sozinhas enquanto os dois apps estiverem ab
 | `sincronia.js` | Servidor da sincronização e formato das mensagens |
 | `mcp.js` | Servidor MCP |
 | `ui/ui.js` | Navegação, notas e atividades |
+| `ui/atalhos.js` | Atalhos de teclado do desktop |
 | `ui/diagrama.js` | Editor e exportação de diagramas |
 | `ui/sincronia.js` | Regras da sincronização e telas de pareamento |
 | `ui/android.js` | Ponte e adaptações da interface no Android; não faz nada no desktop |
