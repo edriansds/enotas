@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, shell 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const explorador = require('./explorador');
 
 const TIPOS = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
@@ -94,7 +95,10 @@ ipcMain.on('resposta', (_e, id, erro, resposta) => {
   if (erro) consulta.falha(new Error(erro));
   else consulta.certo(resposta);
 });
-ipcMain.on('janela-pronta', () => sincronia.iniciar());
+ipcMain.on('janela-pronta', () => {
+  sincronia.iniciar();
+  abrirDoArgumento(process.argv, process.cwd());
+});
 ipcMain.handle('sincronia', (_e, acao) => sincronia.comandar(acao));
 
 ipcMain.handle('carregar', carregarSemTravar);
@@ -146,6 +150,56 @@ ipcMain.handle('alternar-tema', () => {
 });
 ipcMain.handle('abrir-pasta', () => shell.openPath(dados));
 
+const LIMITE_ARQUIVO = 10 * 1024 * 1024;
+ipcMain.handle('escolher-arquivo', async () => {
+  const { filePaths } = await dialog.showOpenDialog(janela, { title: 'Abrir arquivo', properties: ['openFile'] });
+  return filePaths[0];
+});
+// conhecido: data da versão que a janela já tem; se for a mesma, o conteúdo não é lido de novo.
+ipcMain.handle('ler-arquivo', async (_e, caminho, conhecido) => {
+  const dadosArquivo = await fs.promises.stat(caminho);
+  const { size, mtimeMs } = dadosArquivo;
+  const nome = path.basename(caminho) || caminho;
+  if (dadosArquivo.isDirectory()) return { nome, pasta: true };
+  if (mtimeMs === conhecido) return { nome, alterado: mtimeMs };
+  if (size > LIMITE_ARQUIVO) return { nome, grande: true };
+  return { nome, conteudo: await fs.promises.readFile(caminho), alterado: mtimeMs };
+});
+async function gravarArquivo(caminho, conteudo) {
+  await fs.promises.writeFile(caminho, conteudo);
+  return { caminho, nome: path.basename(caminho), alterado: (await fs.promises.stat(caminho)).mtimeMs };
+}
+// alterado: data do arquivo quando foi aberto; 0 grava sem conferir.
+ipcMain.handle('gravar-arquivo', async (_e, caminho, conteudo, alterado) => {
+  const atual = alterado && await fs.promises.stat(caminho).catch(() => null);
+  if (atual && atual.mtimeMs !== alterado) return { conflito: true };
+  return gravarArquivo(caminho, conteudo);
+});
+ipcMain.handle('gravar-arquivo-como', async (_e, conteudo, caminho) => {
+  const { filePath } = await dialog.showSaveDialog(janela, { title: 'Salvar como', defaultPath: caminho });
+  return filePath ? gravarArquivo(filePath, conteudo) : null;
+});
+ipcMain.handle('escolher-pasta', async () => {
+  const { filePaths: [caminho] } = await dialog.showOpenDialog(janela, { title: 'Abrir pasta', properties: ['openDirectory'] });
+  return caminho ? { caminho, nome: path.basename(caminho) || caminho } : null;
+});
+ipcMain.handle('listar-pasta', (_e, pasta) => explorador.listar(pasta));
+ipcMain.handle('indexar-pasta', (_e, pasta) => explorador.indexar(pasta));
+ipcMain.on('acompanhar-pasta', (_e, pasta) => explorador.acompanhar(pasta, (pastas) => {
+  if (!janela.isDestroyed()) janela.webContents.send('pasta-mudou', pastas);
+}));
+ipcMain.handle('criar-arquivo', (_e, pasta, nome, ehPasta) => explorador.criar(pasta, nome, ehPasta));
+ipcMain.handle('renomear-arquivo', (_e, caminho, nome) => explorador.renomear(caminho, nome));
+ipcMain.handle('excluir-arquivo', (_e, caminho) => shell.trashItem(caminho));
+ipcMain.handle('mostrar-arquivo', (_e, caminho) => shell.showItemInFolder(caminho));
+
+// O "Abrir com" do Windows passa o caminho do arquivo como argumento.
+function abrirDoArgumento(argumentos, pasta) {
+  const caminho = argumentos.slice(1).filter((a) => !a.startsWith('-')).map((a) => path.resolve(pasta, a))
+    .findLast((c) => fs.statSync(c, { throwIfNoEntry: false })?.isFile());
+  if (caminho) janela.webContents.send('abrir-arquivo', caminho);
+}
+
 function coresDaBarra() {
   return nativeTheme.shouldUseDarkColors
     ? { color: '#1b1c1e', symbolColor: '#a3a6ab', height: 40 }
@@ -175,12 +229,13 @@ function abrirJanela() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_e, argumentos, pasta) => {
     if (janela.isMinimized()) janela.restore();
     // O Windows pode negar o foco e só piscar a barra de tarefas; ficar no topo por um instante traz a janela à frente.
     janela.setAlwaysOnTop(true);
     janela.focus();
     janela.setAlwaysOnTop(false);
+    abrirDoArgumento(argumentos, pasta);
   });
   app.on('window-all-closed', () => fila.then(() => app.quit()));
   app.whenReady().then(() => {

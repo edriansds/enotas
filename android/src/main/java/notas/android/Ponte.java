@@ -1,9 +1,14 @@
 package notas.android;
 
+import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Environment;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
 import android.provider.MediaStore;
 import android.util.AtomicFile;
 import android.util.Base64;
@@ -19,11 +24,14 @@ import com.google.zxing.common.HybridBinarizer;
 import com.google.zxing.qrcode.QRCodeReader;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -46,6 +54,11 @@ class Ponte {
     private final ExecutorService fila = Executors.newSingleThreadExecutor();
     // Separada da fila, para a espera da rede não segurar as gravações.
     private final ExecutorService rede = Executors.newSingleThreadExecutor();
+    // Os arquivos podem estar em um serviço de nuvem, que também demora.
+    private final ExecutorService arquivos = Executors.newSingleThreadExecutor();
+    private static final int LIMITE_ARQUIVO = 2 * 1024 * 1024;
+    private int pedidoArquivo;
+    private byte[] conteudoNovo;
 
     Ponte(MainActivity tela, WebView web) {
         this.tela = tela;
@@ -100,10 +113,14 @@ class Ponte {
                 certo = false;
                 texto = onde == rede ? erro.getMessage() : null;
             }
-            String resposta = "responder(" + pedido + "," + certo + "," + (texto == null ? "null" : JSONObject.quote(texto)) + ")";
-            tela.runOnUiThread(() -> {
-                if (!tela.isDestroyed()) web.evaluateJavascript(resposta, null);
-            });
+            responder(pedido, certo, texto);
+        });
+    }
+
+    private void responder(int pedido, boolean certo, String texto) {
+        String resposta = "responder(" + pedido + "," + certo + "," + (texto == null ? "null" : JSONObject.quote(texto)) + ")";
+        tela.runOnUiThread(() -> {
+            if (!tela.isDestroyed()) web.evaluateJavascript(resposta, null);
         });
     }
 
@@ -228,6 +245,178 @@ class Ponte {
         } catch (ReaderException erro) {
             return "";
         }
+    }
+
+    @JavascriptInterface
+    public void escolherArquivo(int pedido) {
+        abrirSeletor(pedido, new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), null);
+    }
+
+    @JavascriptInterface
+    public void escolherPasta(int pedido) {
+        abrirSeletor(pedido, new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), null);
+    }
+
+    @JavascriptInterface
+    public void gravarArquivoComo(int pedido, String nome, String base64) {
+        // Com um tipo de texto, o Android poderia acrescentar .txt ao nome.
+        Intent seletor = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream")
+            .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, nome);
+        abrirSeletor(pedido, seletor, Base64.decode(base64, Base64.DEFAULT));
+    }
+
+    private void abrirSeletor(int pedido, Intent seletor, byte[] conteudo) {
+        tela.runOnUiThread(() -> {
+            if (pedidoArquivo != 0) responder(pedidoArquivo, true, "null");
+            pedidoArquivo = pedido;
+            conteudoNovo = conteudo;
+            try {
+                tela.startActivityForResult(seletor, MainActivity.ESCOLHER_ARQUIVO);
+            } catch (ActivityNotFoundException erro) {
+                pedidoArquivo = 0;
+                conteudoNovo = null;
+                responder(pedido, false, null);
+            }
+        });
+    }
+
+    /** Recebe nulo se a pessoa desistir. */
+    void arquivoEscolhido(Intent dados) {
+        int pedido = pedidoArquivo;
+        byte[] conteudo = conteudoNovo;
+        pedidoArquivo = 0;
+        conteudoNovo = null;
+        if (pedido == 0) return;
+        if (dados == null || dados.getData() == null) {
+            responder(pedido, true, "null");
+            return;
+        }
+        Uri arquivo = dados.getData();
+        manterPermissao(arquivo, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        manterPermissao(arquivo, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        executar(arquivos, pedido, () -> {
+            if (DocumentsContract.isTreeUri(arquivo)) {
+                Uri pasta = DocumentsContract.buildDocumentUriUsingTree(arquivo, DocumentsContract.getTreeDocumentId(arquivo));
+                return localizado(pasta).toString();
+            }
+            if (conteudo == null) return JSONObject.quote(arquivo.toString());
+            escreverArquivo(arquivo, conteudo);
+            return localizado(arquivo).toString();
+        });
+    }
+
+    /** Sem isso, o arquivo não abriria pela lista de recentes depois de fechar o app. */
+    private void manterPermissao(Uri arquivo, int permissao) {
+        try {
+            tela.getContentResolver().takePersistableUriPermission(arquivo, permissao);
+        } catch (SecurityException erro) {
+            Log.w("Notas", "Permissão só até fechar o app", erro);
+        }
+    }
+
+    private JSONObject localizado(Uri arquivo) throws IOException, JSONException {
+        return descrever(arquivo).put("caminho", arquivo.toString());
+    }
+
+    @JavascriptInterface
+    public void listarPasta(int pedido, String caminho) {
+        executar(arquivos, pedido, () -> {
+            Uri pasta = Uri.parse(caminho);
+            Uri itens = DocumentsContract.buildChildDocumentsUriUsingTree(pasta, DocumentsContract.getDocumentId(pasta));
+            String[] colunas = { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE };
+            JSONArray lista = new JSONArray();
+            try (Cursor linha = tela.getContentResolver().query(itens, colunas, null, null, null)) {
+                if (linha == null) throw new IOException("Pasta indisponível");
+                while (linha.moveToNext()) {
+                    lista.put(new JSONObject()
+                        .put("caminho", DocumentsContract.buildDocumentUriUsingTree(pasta, linha.getString(0)).toString())
+                        .put("nome", linha.getString(1))
+                        .put("pasta", Document.MIME_TYPE_DIR.equals(linha.getString(2))));
+                }
+            }
+            return lista.toString();
+        });
+    }
+
+    @JavascriptInterface
+    public void criarArquivo(int pedido, String pasta, String nome, boolean ehPasta) {
+        executar(arquivos, pedido, () -> {
+            String tipo = ehPasta ? Document.MIME_TYPE_DIR : "application/octet-stream";
+            Uri novo = DocumentsContract.createDocument(tela.getContentResolver(), Uri.parse(pasta), tipo, nome);
+            if (novo == null) throw new IOException("Arquivo não criado");
+            return localizado(novo).toString();
+        });
+    }
+
+    @JavascriptInterface
+    public void renomearArquivo(int pedido, String caminho, String nome) {
+        executar(arquivos, pedido, () -> {
+            Uri atual = Uri.parse(caminho);
+            Uri novo = DocumentsContract.renameDocument(tela.getContentResolver(), atual, nome);
+            return localizado(novo == null ? atual : novo).toString();
+        });
+    }
+
+    /** A data fica 0 se o serviço que guarda o arquivo não a informar. */
+    private JSONObject descrever(Uri arquivo) throws IOException, JSONException {
+        try (Cursor linha = tela.getContentResolver().query(arquivo, null, null, null, null)) {
+            if (linha == null || !linha.moveToFirst()) throw new IOException("Arquivo não encontrado");
+            int nome = linha.getColumnIndex(Document.COLUMN_DISPLAY_NAME);
+            int data = linha.getColumnIndex(Document.COLUMN_LAST_MODIFIED);
+            return new JSONObject()
+                .put("nome", nome < 0 || linha.isNull(nome) ? "arquivo" : linha.getString(nome))
+                .put("alterado", data < 0 ? 0 : linha.getLong(data));
+        }
+    }
+
+    private void escreverArquivo(Uri arquivo, byte[] conteudo) throws IOException {
+        try (OutputStream saida = tela.getContentResolver().openOutputStream(arquivo, "wt")) {
+            if (saida == null) throw new IOException("Arquivo indisponível");
+            saida.write(conteudo);
+        }
+    }
+
+    /** conhecido: data da versão que a página já tem; se for a mesma, o conteúdo não é lido de novo. */
+    @JavascriptInterface
+    public void lerArquivo(int pedido, String caminho, String conhecido) {
+        executar(arquivos, pedido, () -> {
+            Uri arquivo = Uri.parse(caminho);
+            JSONObject lido = descrever(arquivo);
+            long data = lido.getLong("alterado");
+            if (data != 0 && conhecido.equals(String.valueOf(data))) return lido.toString();
+            ByteArrayOutputStream conteudo = new ByteArrayOutputStream();
+            try (InputStream entrada = tela.getContentResolver().openInputStream(arquivo)) {
+                if (entrada == null) throw new IOException("Arquivo indisponível");
+                byte[] parte = new byte[65536];
+                for (int n = entrada.read(parte); n >= 0; n = entrada.read(parte)) {
+                    conteudo.write(parte, 0, n);
+                    if (conteudo.size() > LIMITE_ARQUIVO) return lido.put("grande", true).toString();
+                }
+            }
+            return lido.put("base64", Base64.encodeToString(conteudo.toByteArray(), Base64.NO_WRAP)).toString();
+        });
+    }
+
+    /** alterado: data do arquivo quando foi aberto; 0 grava sem conferir. */
+    @JavascriptInterface
+    public void gravarArquivo(int pedido, String caminho, String base64, String alterado) {
+        executar(arquivos, pedido, () -> {
+            Uri arquivo = Uri.parse(caminho);
+            long esperada = Long.parseLong(alterado);
+            if (esperada != 0 && descrever(arquivo).getLong("alterado") != esperada) {
+                return new JSONObject().put("conflito", true).toString();
+            }
+            escreverArquivo(arquivo, Base64.decode(base64, Base64.DEFAULT));
+            return descrever(arquivo).toString();
+        });
+    }
+
+    @JavascriptInterface
+    public void excluirArquivo(int pedido, String caminho) {
+        executar(arquivos, pedido, () -> {
+            if (!DocumentsContract.deleteDocument(tela.getContentResolver(), Uri.parse(caminho))) throw new IOException("Arquivo não excluído");
+            return null;
+        });
     }
 
     @JavascriptInterface

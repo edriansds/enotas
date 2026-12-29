@@ -34,6 +34,7 @@ public class MainActivity extends Activity {
     private static final int WEBVIEW_MINIMO = 123;
     private static final int ESCOLHER_IMAGENS = 1;
     private static final int USAR_CAMERA = 2;
+    static final int ESCOLHER_ARQUIVO = 3;
     private static final Map<String, String> TIPOS = Map.of("html", "text/html", "css", "text/css", "js", "text/javascript");
 
     private FrameLayout raiz;
@@ -106,6 +107,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int pedido, int resultado, Intent dados) {
+        if (pedido == ESCOLHER_ARQUIVO) {
+            if (ponte != null) ponte.arquivoEscolhido(resultado == RESULT_OK ? dados : null);
+            return;
+        }
         if (pedido != ESCOLHER_IMAGENS || aoEscolher == null) return;
         Uri[] escolhidas = null;
         if (resultado == RESULT_OK && dados != null) {

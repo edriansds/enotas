@@ -3,7 +3,7 @@ const notas = new Map();
 const pendentes = new Set();
 const salvando = new Set();
 const recolhidas = new Set(JSON.parse(localStorage.recolhidas || '[]'));
-const estado = { vista: 'atividades', id: null, dias: 7, grupo: null, grupoNovo: '', cartoes: 0 };
+const estado = { vista: 'atividades', id: null, arquivo: null, dias: 7, grupo: null, grupoNovo: '', cartoes: 0 };
 const LOTE = 30;
 let editor = null;
 let recarregarQuadro = null;
@@ -33,6 +33,12 @@ const ICONES = {
   escuro: '<path d="M13.5 9.6A6 6 0 0 1 6.4 2.5a6 6 0 1 0 7.1 7.1z"/>',
   grupo: '<path d="M8.6 2H14v5.4l-6.3 6.3a1 1 0 0 1-1.4 0L2.3 9.7a1 1 0 0 1 0-1.4z"/><path d="M11.2 4.8h.01"/>',
   sincronia: '<path d="M13.5 6.5A5.7 5.7 0 0 0 3 5M2.5 9.5A5.7 5.7 0 0 0 13 11M3 2v3h3M13 14v-3h-3"/>',
+  notas: '<path d="M3 2h10v12H3zM5.5 5.5h5M5.5 8h5M5.5 10.5h3"/>',
+  arquivos: '<path d="M9.5 1.5H3.5v13h9v-10zM9.5 1.5v3h3"/>',
+  novoArquivo: '<path d="M9 1.5H3.5v13H8M9 1.5l3.5 3v3M9 1.5v3h3.5M12 10v5M9.5 12.5h5"/>',
+  novaPasta: '<path d="M8 13H1.5V3h4.7l1.5 2h6.8v3.5M12 10v5M9.5 12.5h5"/>',
+  abrirPasta: '<path d="M1.5 13V3h4.7l1.5 2h5.3v2.5M1.5 13l2.3-5.5h11.2L12.8 13z"/>',
+  recolher: '<path d="M5 2.5h8.5V11M2.5 5H11v8.5H2.5zM4.8 9.2h4"/>',
   pasta: '<path d="M1.5 13V3h4.7l1.5 2h6.8v8z"/>',
 };
 const icone = (qual) => interpretar(`<svg class="icone" viewBox="0 0 16 16" aria-hidden="true">${ICONES[qual]}</svg>`);
@@ -139,7 +145,14 @@ function salvarPendentes() {
   const lista = [...new Set([...pendentes, ...salvando])].map((id) => notas.get(id)).filter(Boolean);
   if (lista.length) api.salvarAgora(lista);
 }
-window.addEventListener('beforeunload', salvarPendentes);
+window.addEventListener('beforeunload', (e) => {
+  if (!guardarRascunhos()) {
+    e.preventDefault();
+    avisar('Há um arquivo grande com alterações não salvas. Salve ou descarte antes de fechar.');
+    return;
+  }
+  salvarPendentes();
+});
 
 // Mudança feita fora do app. Uma edição local ainda não gravada tem prioridade.
 function receberMudanca(recebida) {
@@ -492,6 +505,8 @@ function mostrarVista(vista, id) {
   const anterior = notas.get(estado.id);
   if (anterior && anterior.id !== id && !anterior.titulo.trim() && !analisar(anterior).texto
     && !analisar(anterior).imagens.length && !anterior.diagrama?.nos.length && ramo(anterior).length === 1) apagar([anterior]);
+  if (vista === 'arquivos' && estado.vista !== 'arquivos') notasAntes = { vista: estado.vista, id: estado.id };
+  localStorage.modo = vista === 'arquivos' ? 'arquivos' : 'notas';
   estado.vista = vista;
   estado.cartoes = 0;
   estado.id = id;
@@ -513,7 +528,11 @@ function render() {
   const vistas = {
     nota: vistaNota, atividades: vistaAtividades, cascata: vistaCascata, diagramas: vistaDiagramas, lixeira: vistaLixeira,
   };
-  $('conteudo').replaceChildren(vistas[estado.vista]());
+  const emArquivos = estado.vista === 'arquivos';
+  $('conteudo').hidden = emArquivos;
+  if (tela) tela.hidden = !emArquivos;
+  $('conteudo').replaceChildren(emArquivos ? '' : vistas[estado.vista]());
+  if (emArquivos) renderArquivos();
   atualizarLocalizar();
 }
 
@@ -525,6 +544,8 @@ function renderLateral() {
 }
 
 function desenharLateral() {
+  renderModo();
+  if (estado.vista === 'arquivos') return renderExplorador();
   const abertas = ativas().flatMap((n) => analisar(n).tarefas).filter((t) => !t.feita).length;
   const excluidas = [...notas.values()].filter((n) => n.lixeira).length;
   const secao = (vista, texto, conta) => el('button', {
@@ -1353,8 +1374,21 @@ $('conteudo').addEventListener('scroll', () => { $('sugestoes').hidden = true; }
 document.addEventListener('dragover', (e) => {
   if (e.dataTransfer.types.includes('Files')) e.preventDefault();
 });
-document.addEventListener('drop', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  if (!toque && estado.vista === 'arquivos' && e.dataTransfer.files.length) {
+    abrirVarios([...e.dataTransfer.files].map(api.caminhoDe));
+  }
+});
+window.addEventListener('focus', conferirArquivo);
 document.addEventListener('keydown', (e) => {
+  if (estado.vista === 'arquivos') {
+    if (e.key === 'F3') {
+      e.preventDefault();
+      return localizarTexto(e.shiftKey);
+    }
+    if (e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'z') return alternarQuebra();
+  }
   if (e.key === 'F3' && localizar) {
     e.preventDefault();
     return percorrerAchadas(e.shiftKey ? -1 : 1);
@@ -1363,6 +1397,7 @@ document.addEventListener('keydown', (e) => {
   if (atalhoDaJanela(e)) return e.preventDefault();
   if (!e.ctrlKey || e.altKey) return;
   const tecla = e.key.toLowerCase();
+  if (atalhoArquivo(tecla, e.shiftKey)) return e.preventDefault();
   if (tecla === 'n') criarEAbrir(e.shiftKey && estado.vista === 'nota' ? estado.id : null);
   else if (tecla === 'f' && !e.shiftKey && editor && !toque) abrirLocalizar();
   else if (tecla === 'k' || tecla === 'f') {
@@ -1379,7 +1414,7 @@ document.addEventListener('keydown', (e) => {
   else return;
   e.preventDefault();
 });
-$('nova').onclick = () => criarEAbrir(null);
+$('nova').onclick = () => (estado.vista === 'arquivos' ? fecharPasta() : criarEAbrir(null));
 const temaEscuro = matchMedia('(prefers-color-scheme: dark)');
 const escuro = () => (document.documentElement.style.colorScheme || (temaEscuro.matches ? 'dark' : 'light')) === 'dark';
 function renderTema() {
@@ -1401,7 +1436,9 @@ $('busca').oninput = () => {
 $('busca').onkeydown = (e) => {
   if (e.key === 'Enter') {
     renderLateral();
-    document.querySelector('#arvore .item')?.click();
+    if (estado.vista !== 'arquivos') document.querySelector('#arvore .item')?.click();
+    else if (linhas.length) abrirLinha(linhas[0], true);
+    else abrirAoAchar = true;
   }
   if (e.key === 'Escape') {
     $('busca').value = '';
@@ -1411,11 +1448,15 @@ $('busca').onkeydown = (e) => {
 
 document.execCommand('defaultParagraphSeparator', false, 'div');
 api.aoMudar(receberMudanca);
+api.aoAbrirArquivo((caminho) => abrirArquivo(caminho, true));
+iniciarExplorador();
+aplicarQuebra();
 api.carregar().then(({ notas: lista, falhas }) => {
   lista.forEach((n) => notas.set(n.id, n));
   // Uma nota cujo pai não pôde ser lido volta para a raiz em vez de sumir da lista.
   notas.forEach((n) => { if (n.pai && !notas.has(n.pai)) n.pai = null; });
   notas.forEach((n) => registrar(n));
+  if (localStorage.modo === 'arquivos') estado.vista = 'arquivos';
   render();
   if (falhas.length) avisar(`Não foi possível ler: ${falhas.join(', ')}. Os arquivos continuam na pasta dos dados.`);
   iniciarSincronia(falhas);

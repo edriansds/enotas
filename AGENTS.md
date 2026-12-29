@@ -22,11 +22,12 @@ App de notas, atividades e diagramas para desktop, em Electron, e Android, em We
 - Ao mudar o formato dos dados, ajuste a interface e o `mcp.js`, e mantenha legíveis as notas existentes.
 - Na sincronização, o celular decide o que muda nos dois lados (`rodada`, em `ui/sincronia.js`) e o computador só atende. Mudanças no formato das mensagens exigem ajustar `sincronia.js` e `Computador.java` e aumentar `versao` no pedido `listar`.
 - A nota do dia tem identificador fixo por dia e grupo (`idDoDia`), igual em `ui/ui.js` e `mcp.js`, para os aparelhos não criarem duas.
+- O modo Arquivos não usa `armazenamento.js`: grava direto no arquivo escolhido, só quando a pessoa salva. Pasta aberta, abas, recentes e rascunhos ficam no `localStorage`.
 - No `mcp.js`, não escreva em `stdout` (`console.log`): ele é o canal do protocolo.
 
 ## Verificação
 
-- Rode `npm run lint` e `npm test`, que só cobre `armazenamento.js`, e teste a mudança no app.
+- Rode `npm run lint` e `npm test`, que só cobre `armazenamento.js`, `explorador.js` e `ui/codificacao.js`, e teste a mudança no app.
 - Nunca teste com as notas reais. Defina `NOTAS_DADOS` com uma pasta temporária antes de abrir o app ou o servidor MCP:
 
 ```powershell
