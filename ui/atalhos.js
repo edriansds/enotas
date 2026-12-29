@@ -4,7 +4,7 @@
 const trocarLetras = (texto, troca) => texto.replace(/[^\x00-\x7f]/g, (c) => {
   const nova = c === '\u00a0' ? ' ' : troca(c);
   return nova.length === 1 ? nova : c;
-}).toLowerCase();
+}).replace(/[A-Z]+/g, (letras) => letras.toLowerCase());
 const semCaixa = (texto) => trocarLetras(texto, (c) => c.toLowerCase());
 const semCaixaNemAcento = (texto) => trocarLetras(texto, semAcento);
 const LETRA = /[\p{L}\p{M}\p{N}_]/u;
@@ -62,7 +62,9 @@ const mesmaFaixa = (a, b) => !comparar(a, b) && !a.compareBoundaryPoints(Range.E
 const sobrepostas = (a, b) => a.compareBoundaryPoints(Range.START_TO_END, b) > 0 && a.compareBoundaryPoints(Range.END_TO_START, b) < 0;
 
 function desagrupar() {
+  if (!agrupadas) return;
   agrupadas = null;
+  compondo = false;
   pintar('ocorrencias', []);
   document.querySelector('.cursores')?.remove();
 }
@@ -81,16 +83,17 @@ function desenharCursores() {
   const camada = el('div', { className: 'cursores' });
   editor.before(camada);
   const origem = camada.getBoundingClientRect();
-  agrupadas.faixas.slice(0, -1).filter((f) => f.collapsed).forEach((f) => {
+  // Os cursores entram todos juntos: inserir entre as medições refaria o layout a cada um.
+  camada.append(...agrupadas.faixas.slice(0, -1).filter((f) => f.collapsed).flatMap((f) => {
     // Em uma linha vazia, a faixa não tem retângulo.
     const r = f.getClientRects()[0] ?? f.startContainer.getBoundingClientRect?.();
-    if (!r) return;
+    if (!r) return [];
     const cursor = el('span');
     cursor.style.left = `${r.left - origem.left + (f.startContainer.nodeType === Node.TEXT_NODE ? 0 : parseFloat(getComputedStyle(f.startContainer).paddingLeft) || 0)}px`;
     cursor.style.top = `${r.top - origem.top}px`;
     cursor.style.height = `${Math.min(r.height, 24)}px`;
-    camada.append(cursor);
-  });
+    return cursor;
+  }));
 }
 
 function palavraNoCursor() {
@@ -192,9 +195,13 @@ function trocarFaixas(faixas, texto, comando) {
 }
 
 function concluirTroca(comando, texto) {
-  const { faixas } = agrupadas;
-  // Apagar pode levar dois cursores ao mesmo lugar.
-  agrupadas.faixas = faixas.filter((f, i) => !faixas.slice(i + 1).some((g) => mesmaFaixa(f, g)));
+  // Apagar pode levar dois cursores ao mesmo lugar; fica o último, que é o da seleção.
+  const ocupados = new Map();
+  agrupadas.faixas = agrupadas.faixas.reverse().filter(({ startContainer: no, startOffset: posicao }) => {
+    if (!ocupados.has(no)) ocupados.set(no, new Set());
+    const posicoes = ocupados.get(no);
+    return !posicoes.has(posicao) && posicoes.add(posicao);
+  }).reverse();
   editor.sincronizar({ tipo: comando, novo: texto === ' ' });
   mostrarAgrupadas();
 }

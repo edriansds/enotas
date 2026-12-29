@@ -174,7 +174,14 @@ function renderMantendo() {
   const rolagem = $('conteudo').scrollTop;
   const digitado = document.querySelector('.rapida')?.value;
   const comFoco = document.activeElement.ariaLabel;
+  const noDiagrama = document.activeElement.matches('.quadro .diagrama');
+  const cursor = document.activeElement === editor && lerCursor();
   render();
+  if (noDiagrama) document.querySelector('.quadro .diagrama')?.focus();
+  if (cursor && editor) {
+    editor.focus({ preventScroll: true });
+    porCursor(editor.children[Math.min(cursor.indice, editor.children.length - 1)], cursor.posicao);
+  }
   $('conteudo').scrollTop = rolagem;
   const rapida = document.querySelector('.rapida');
   if (digitado) rapida.value = digitado;
@@ -498,6 +505,7 @@ function mostrarVista(vista, id) {
 
 function render() {
   $('sugestoes').hidden = true;
+  desagrupar();
   if (estado.grupo && !gruposEmUso().includes(estado.grupo)) estado.grupo = null;
   renderLateral();
   editor = null;
@@ -509,7 +517,14 @@ function render() {
   atualizarLocalizar();
 }
 
+// Recriar a lista tiraria o foco do item, e o Delete passaria a valer para a nota aberta.
 function renderLateral() {
+  const comFoco = document.activeElement.matches('.item') && document.activeElement.dataset.id;
+  desenharLateral();
+  if (comFoco) $('arvore').querySelector(`[data-id="${CSS.escape(comFoco)}"]`)?.focus({ preventScroll: true });
+}
+
+function desenharLateral() {
   const abertas = ativas().flatMap((n) => analisar(n).tarefas).filter((t) => !t.feita).length;
   const excluidas = [...notas.values()].filter((n) => n.lixeira).length;
   const secao = (vista, texto, conta) => el('button', {
@@ -625,6 +640,7 @@ function itemArvore(nota, nivel, naArvore, temFilhas = false) {
       criarEAbrir(nota.id);
     },
   }));
+  item.dataset.id = nota.id;
   if (!naArvore) return item;
 
   const zona = (e) => {
@@ -1046,17 +1062,7 @@ function criarEditor(nota) {
     while (indice < ultima && resto > linhas[indice].textContent.length) resto -= linhas[indice++].textContent.length + 1;
     const linha = linhas[indice];
     ed.focus();
-    getSelection().selectAllChildren(linha);
-    getSelection().collapseToEnd();
-    const textos = document.createTreeWalker(linha, NodeFilter.SHOW_TEXT);
-    while (textos.nextNode()) {
-      const no = textos.currentNode;
-      if (resto <= no.length) {
-        getSelection().collapse(no, resto);
-        break;
-      }
-      resto -= no.length;
-    }
+    porCursor(linha, resto);
     linha.scrollIntoView({ block: 'nearest' });
   };
   normalizar(ed);
@@ -1143,6 +1149,28 @@ function normalizar(ed) {
 function cursorNoInicio(linha) {
   editor?.focus();
   getSelection().collapse(linha, 0);
+}
+
+// Posição do cursor em número da linha e em caracteres dentro dela, para repô-lo depois de redesenhar.
+function lerCursor() {
+  const linha = linhasSelecionadas()[0];
+  if (!linha) return null;
+  const { startContainer, startOffset } = getSelection().getRangeAt(0);
+  const faixa = document.createRange();
+  faixa.setStart(linha, 0);
+  if (linha.contains(startContainer)) faixa.setEnd(startContainer, startOffset);
+  return { indice: [...editor.children].indexOf(linha), posicao: faixa.toString().length };
+}
+
+function porCursor(linha, posicao) {
+  getSelection().selectAllChildren(linha);
+  getSelection().collapseToEnd();
+  const textos = document.createTreeWalker(linha, NodeFilter.SHOW_TEXT);
+  while (textos.nextNode()) {
+    const no = textos.currentNode;
+    if (posicao <= no.length) return getSelection().collapse(no, posicao);
+    posicao -= no.length;
+  }
 }
 
 function linhasSelecionadas() {
@@ -1249,7 +1277,7 @@ function teclaNoEditor(e) {
     if (varias()) {
       getSelection().collapseToEnd();
       desagrupar();
-    } else fecharLocalizar(true);
+    } else fecharLocalizar();
     return;
   }
   // Com várias ocorrências, quem trata essas teclas é o beforeinput.
