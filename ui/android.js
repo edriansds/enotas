@@ -81,6 +81,22 @@ if (window.Android) {
     buscarImagem: (par, nome) => pedir('buscarImagem', JSON.stringify(par), nome),
     enviarImagem: (par, nome) => pedir('enviarImagem', JSON.stringify(par), nome),
     lerQr: (cinza, largura, altura) => Android.lerQr(cinza, largura, altura),
+    escolherArquivo: async () => JSON.parse(await pedir('escolherArquivo')),
+    lerArquivo: async (caminho, conhecido) => {
+      const { base64, ...lido } = JSON.parse(await pedir('lerArquivo', caminho, String(conhecido)));
+      return base64 == null ? lido : { ...lido, conteudo: Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)) };
+    },
+    gravarArquivo: async (caminho, conteudo, alterado) => JSON.parse(
+      await pedir('gravarArquivo', caminho, await emBase64(conteudo), String(alterado))),
+    gravarArquivoComo: async (conteudo, _caminho, nome) => JSON.parse(await pedir('gravarArquivoComo', nome, await emBase64(conteudo))),
+    excluirArquivo: (caminho) => pedir('excluirArquivo', caminho),
+    escolherPasta: async () => JSON.parse(await pedir('escolherPasta')),
+    listarPasta: async (pasta) => JSON.parse(await pedir('listarPasta', pasta)),
+    acompanharPasta: () => {},
+    aoMudarPasta: () => {},
+    criarArquivo: async (pasta, nome, ehPasta) => JSON.parse(await pedir('criarArquivo', pasta, nome, ehPasta)),
+    renomearArquivo: async (caminho, nome) => JSON.parse(await pedir('renomearArquivo', caminho, nome)),
+    aoAbrirArquivo: () => {},
     alternarTema: () => {
       localStorage.tema = escuro() ? 'light' : 'dark';
       aplicarTema();
@@ -89,30 +105,48 @@ if (window.Android) {
   };
 
   // O Android pode encerrar o app em segundo plano sem disparar beforeunload.
-  document.addEventListener('visibilitychange', () => { if (document.hidden) salvarPendentes(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      relerPastas();
+      return conferirArquivo();
+    }
+    guardarRascunhos();
+    salvarPendentes();
+  });
 
-  const abrirMenu = (sim) => {
+  window.abrirMenu = (sim) => {
     document.activeElement.blur();
     document.body.classList.toggle('menu-aberto', sim);
   };
 
   window.aoVoltar = () => {
     const dialogo = document.querySelector('dialog[open]');
-    if (dialogo) dialogo.close();
+    const menuItem = document.querySelector('.menu-item');
+    if (menuItem) menuItem.remove();
+    else if (dialogo) dialogo.close();
     else if (document.body.classList.contains('menu-aberto')) abrirMenu(false);
     else return voltar();
     return true;
   };
 
   document.addEventListener('DOMContentLoaded', () => {
-    $('busca').placeholder = 'Buscar';
     document.querySelector('main').prepend(el('header', { id: 'topo' },
       el('button', { textContent: '☰', ariaLabel: 'Abrir menu', onclick: () => abrirMenu(true) }),
-      el('button', { textContent: '+ Nova', onclick: () => criarEAbrir(null) })));
+      el('button', { id: 'nova-topo', textContent: estado.vista === 'arquivos' ? 'Abrir' : '+ Nova', onclick: () => (estado.vista === 'arquivos' ? escolherArquivo() : criarEAbrir(null)) })));
+    document.body.append($('modo'));
+    // O WebView não avisa quando o teclado abre; dá para perceber pela altura que sobra.
+    const alturas = {};
+    const conferirTeclado = () => {
+      alturas[innerWidth] = Math.max(alturas[innerWidth] ?? 0, innerHeight);
+      document.body.classList.toggle('teclado', innerHeight < alturas[innerWidth] * 0.75);
+    };
+    addEventListener('resize', conferirTeclado);
+    conferirTeclado();
     document.body.append(el('div', { id: 'cortina', onclick: () => abrirMenu(false) }));
     // Na captura, porque o clique troca os itens da árvore.
     $('lateral').addEventListener('click', (e) => {
-      if (e.target.closest('#menu button, #nova, #sincronia, .item, .mais') && !e.target.closest('button.seta')) {
+      if (e.target.closest('#menu button, #nova, #sincronia, #arvore .item, #explorador .arquivo')
+        && !e.target.closest('button.seta, #explorador .mais')) {
         document.body.classList.remove('menu-aberto');
       }
     }, true);

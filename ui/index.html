@@ -10,13 +10,16 @@
 <body>
   <aside id="lateral">
     <div class="arrasto"></div>
-    <input id="busca" type="search" placeholder="Buscar (Ctrl+K)" aria-label="Buscar notas">
+    <nav id="modo" aria-label="Modo"></nav>
+    <input id="busca" type="search" placeholder="Buscar (Ctrl+K)" aria-label="Buscar">
     <nav id="menu" aria-label="Seções"></nav>
     <div class="cabecalho">
-      <span>Notas</span>
+      <span id="rotulo">Notas</span>
       <button id="nova" title="Nova nota (Ctrl+N)">+ Nova</button>
     </div>
+    <div id="ferramentas" hidden></div>
     <div id="arvore"></div>
+    <div id="explorador" tabindex="0" role="tree" aria-label="Arquivos" hidden><div></div></div>
     <button id="tema"></button>
     <button id="sincronia"><span id="situacao">Sincronizar</span></button>
     <button id="pasta" title="Abrir a pasta onde as notas ficam salvas">Pasta dos dados</button>
@@ -33,6 +36,9 @@
   <script src="diagrama.js"></script>
   <script src="sincronia.js"></script>
   <script src="atalhos.js"></script>
+  <script src="codificacao.js"></script>
+  <script src="explorador.js"></script>
+  <script src="arquivos.js"></script>
   <script src="ui.js"></script>
 </body>
 </html>

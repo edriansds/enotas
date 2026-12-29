@@ -107,6 +107,17 @@ Depois disso, as notas são trocadas sozinhas enquanto os dois apps estiverem ab
 - Redes corporativas e de visitantes podem bloquear a conexão entre aparelhos. Nesse caso, use o roteador do celular.
 - O código fica em `sincronia.json`, ao lado da pasta `dados`. Quem o tiver, na mesma rede, acessa as notas; **Trocar código** desconecta os celulares.
 
+## Modo Arquivos
+
+O seletor acima da busca (no Android, a barra inferior) alterna entre **Notas** e **Arquivos**, um explorador que abre pastas e edita arquivos de texto onde eles estão, sem copiá-los para as notas nem sincronizá-los.
+
+- No Windows, abra uma pasta com **Ctrl+Shift+O** e um arquivo com **Ctrl+O**, arraste para a janela ou use o "Abrir com" do Explorador. O limite por arquivo é de 10 MB; no Android, 2 MB.
+- **Ctrl+P** abre um arquivo da pasta pelo nome, sem procurar em `node_modules`. No Android, a busca só vê as pastas já expandidas.
+- Um clique abre em uma aba provisória, que o próximo arquivo substitui; dois cliques ou uma edição fixam a aba.
+- **Ctrl+F** localiza, **F3** vai ao próximo, **Alt+Z** quebra as linhas, **Ctrl+Tab** troca de aba e **Ctrl+W** fecha.
+- Nada é gravado no arquivo até salvar (**Ctrl+S**). O que não foi salvo fica como rascunho e volta ao reabrir o app.
+- A codificação (UTF-8, UTF-16 ou ANSI) e a quebra de linha são mantidas. Se o arquivo misturar quebras, ao salvar todas ficam iguais às da maioria.
+
 ## Estrutura
 
 | Arquivo | Função |
@@ -114,12 +125,16 @@ Depois disso, as notas são trocadas sozinhas enquanto os dois apps estiverem ab
 | `main.js` | Processo principal: janela, tema, arquivos e IPC |
 | `preload.js` | Ponte entre a interface e o processo principal |
 | `armazenamento.js` | Leitura e gravação das notas, usada pelo app e pelo servidor MCP |
+| `explorador.js` | Leitura, índice e acompanhamento da pasta aberta no modo Arquivos |
 | `sincronia.js` | Servidor da sincronização e formato das mensagens |
 | `mcp.js` | Servidor MCP |
 | `ui/ui.js` | Navegação, notas e atividades |
 | `ui/atalhos.js` | Atalhos de teclado do desktop |
 | `ui/diagrama.js` | Editor e exportação de diagramas |
 | `ui/sincronia.js` | Regras da sincronização e telas de pareamento |
+| `ui/arquivos.js` | Modo Arquivos: abas, edição e localizar |
+| `ui/explorador.js` | Modo Arquivos: árvore da pasta, busca por nome e ações |
+| `ui/codificacao.js` | Codificação e quebras de linha dos arquivos de texto |
 | `ui/android.js` | Ponte e adaptações da interface no Android; não faz nada no desktop |
 | `testes/` | Testes automatizados, com o `node:test` |
 | `android/` | Projeto Android, que lê a interface direto de `ui/` |

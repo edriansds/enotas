@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   carregar: () => ipcRenderer.invoke('carregar'),
@@ -21,5 +21,20 @@ contextBridge.exposeInMainWorld('api', {
     });
     ipcRenderer.send('janela-pronta');
   },
+  escolherArquivo: () => ipcRenderer.invoke('escolher-arquivo'),
+  lerArquivo: (caminho, conhecido) => ipcRenderer.invoke('ler-arquivo', caminho, conhecido),
+  gravarArquivo: (caminho, conteudo, alterado) => ipcRenderer.invoke('gravar-arquivo', caminho, conteudo, alterado),
+  gravarArquivoComo: (conteudo, caminho) => ipcRenderer.invoke('gravar-arquivo-como', conteudo, caminho),
+  escolherPasta: () => ipcRenderer.invoke('escolher-pasta'),
+  listarPasta: (pasta) => ipcRenderer.invoke('listar-pasta', pasta),
+  indexarPasta: (pasta) => ipcRenderer.invoke('indexar-pasta', pasta),
+  acompanharPasta: (pasta) => ipcRenderer.send('acompanhar-pasta', pasta),
+  aoMudarPasta: (acao) => ipcRenderer.on('pasta-mudou', (_e, pastas) => acao(pastas)),
+  criarArquivo: (pasta, nome, ehPasta) => ipcRenderer.invoke('criar-arquivo', pasta, nome, ehPasta),
+  renomearArquivo: (caminho, nome) => ipcRenderer.invoke('renomear-arquivo', caminho, nome),
+  excluirArquivo: (caminho) => ipcRenderer.invoke('excluir-arquivo', caminho),
+  mostrarArquivo: (caminho) => ipcRenderer.invoke('mostrar-arquivo', caminho),
+  caminhoDe: (arquivo) => webUtils.getPathForFile(arquivo),
+  aoAbrirArquivo: (acao) => ipcRenderer.on('abrir-arquivo', (_e, caminho) => acao(caminho)),
   abrirPasta: () => ipcRenderer.invoke('abrir-pasta'),
 });
