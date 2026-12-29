@@ -497,6 +497,7 @@ function render() {
     nota: vistaNota, atividades: vistaAtividades, cascata: vistaCascata, diagramas: vistaDiagramas, lixeira: vistaLixeira,
   };
   $('conteudo').replaceChildren(vistas[estado.vista]());
+  atualizarLocalizar();
 }
 
 function renderLateral() {
@@ -590,6 +591,7 @@ function itemArvore(nota, nivel, naArvore, temFilhas = false) {
     onclick: () => ir('nota', nota.id),
     onkeydown: (e) => {
       if (e.target === item && e.key === 'Enter') ir('nota', nota.id);
+      else excluirPelaTecla(e, nota);
     },
   },
   temFilhas ? el('button', {
@@ -766,7 +768,10 @@ function cartao(nota, mostrarPai) {
     tabIndex: 0,
     role: 'button',
     onclick: () => ir('nota', nota.id),
-    onkeydown: (e) => { if (e.key === 'Enter') ir('nota', nota.id); },
+    onkeydown: (e) => {
+      if (e.key === 'Enter') ir('nota', nota.id);
+      else excluirPelaTecla(e, nota);
+    },
   }, el('strong', { textContent: nome(nota) }), corpo,
   el('footer', { textContent: rodape.filter(Boolean).join(' · ') }));
 }
@@ -1010,6 +1015,7 @@ function criarEditor(nota) {
   const sincronizar = () => {
     ed.classList.toggle('vazio', ed.children.length === 1 && !ed.textContent && !ed.querySelector('img, [data-tipo]'));
     nota.html = ed.innerHTML;
+    if (ed === editor) atualizarLocalizar();
   };
   ed.sincronizar = (digitado) => {
     sincronizar();
@@ -1048,6 +1054,7 @@ function criarEditor(nota) {
   sincronizar();
 
   ed.addEventListener('beforeinput', (e) => {
+    if (editarAgrupadas(e)) return e.preventDefault();
     feitasAntes = new Set(ed.querySelectorAll('[data-feita]'));
     // O teclado virtual nem sempre informa a tecla no keydown.
     if (!toque || !e.cancelable || e.isComposing || !['insertParagraph', 'deleteContentBackward'].includes(e.inputType)) return;
@@ -1085,6 +1092,7 @@ function criarEditor(nota) {
     e.preventDefault();
     const arquivos = imagensDe(e.clipboardData);
     const texto = e.clipboardData.getData('text/plain');
+    if (colarNasAgrupadas(texto)) return;
     const proprias = [...interpretar(e.clipboardData.getData('text/html')).querySelectorAll('img[src^="nota://"]')];
     if (texto.trim()) document.execCommand('insertText', false, texto.replace(/\r\n?/g, '\n'));
     else if (proprias.length) proprias.forEach((i) => inserirImagem(i.getAttribute('src').split('/').pop()));
@@ -1220,6 +1228,19 @@ function teclaNoEditor(e) {
   const ctrl = e.ctrlKey && !e.altKey;
   const tecla = e.key.toLowerCase();
 
+  if (!toque && ctrl && tecla === 'd') {
+    e.preventDefault();
+    return selecionarOcorrencia(e.shiftKey);
+  }
+  if (tecla === 'escape') {
+    if (varias()) {
+      getSelection().collapseToEnd();
+      desagrupar();
+    } else fecharLocalizar(true);
+    return;
+  }
+  // Com várias ocorrências, quem trata essas teclas é o beforeinput.
+  if (varias() && !ctrl && ['enter', 'backspace'].includes(tecla)) return;
   if (ctrl && tecla === 'enter') {
     linhas.filter((l) => l.dataset.tipo === 'tarefa').forEach(alternarLinha);
   } else if (ctrl && tecla === 'l') {
@@ -1293,9 +1314,15 @@ document.addEventListener('dragover', (e) => {
 });
 document.addEventListener('drop', (e) => e.preventDefault());
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'F3' && localizar) {
+    e.preventDefault();
+    return percorrerAchadas(e.shiftKey ? -1 : 1);
+  }
+  if (e.target === document.body && estado.vista === 'nota') excluirPelaTecla(e, notas.get(estado.id));
   if (!e.ctrlKey || e.altKey) return;
   const tecla = e.key.toLowerCase();
   if (tecla === 'n') criarEAbrir(e.shiftKey && estado.vista === 'nota' ? estado.id : null);
+  else if (tecla === 'f' && !e.shiftKey && editor && !toque) abrirLocalizar();
   else if (tecla === 'k' || tecla === 'f') $('busca').select();
   else if (tecla === 'z' || tecla === 'y') {
     // Os outros campos de texto usam o desfazer do próprio navegador.

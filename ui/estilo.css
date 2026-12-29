@@ -9,6 +9,9 @@
   --destaque: light-dark(#0b7a75, #4fc0b8);
   --sobre-destaque: light-dark(#ffffff, #10201f);
   --perigo: light-dark(#b3261e, #ff8a80);
+  --achada: light-dark(#ffe9a8, #5a4a1a);
+  --achada-atual: light-dark(#ffb347, #a5640a);
+  --ocorrencia: light-dark(#b5dedb, #1f5652);
 }
 
 *, ::before, ::after { box-sizing: border-box; }
@@ -203,6 +206,29 @@ h3 button { margin-left: -8px; font-weight: 600; }
 .corpo > [data-nivel="3"] { margin-left: 84px; }
 .corpo > [data-nivel="4"] { margin-left: 112px; }
 .corpo img { display: block; max-width: 100%; max-height: 480px; margin: 6px 0; border-radius: 6px; cursor: zoom-in; }
+
+::highlight(achadas) { background-color: var(--achada); }
+::highlight(achada-atual) { background-color: var(--achada-atual); }
+::highlight(ocorrencias) { background-color: var(--ocorrencia); }
+.cursores { position: relative; height: 0; pointer-events: none; }
+.cursores span { position: absolute; width: 1px; background: var(--texto); animation: piscar 1s steps(1) infinite; }
+@keyframes piscar { 50% { opacity: 0; } }
+.localizar {
+  position: fixed;
+  top: 48px;
+  right: 28px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--linha);
+  border-radius: 10px;
+  background: var(--fundo);
+  box-shadow: 0 8px 24px rgb(0 0 0 / .18);
+}
+.localizar input { width: 200px; padding: 4px 8px; border: 0; outline: 0; background: none; }
+.localizar .conta { min-width: 64px; padding: 0 6px; text-align: right; white-space: nowrap; }
 
 .cascata { columns: 250px; column-gap: 14px; }
 .criar { margin-left: -8px; color: var(--destaque); font-weight: 600; }
