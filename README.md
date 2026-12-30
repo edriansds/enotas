@@ -85,7 +85,7 @@ $env:JAVA_TOOL_OPTIONS = "-Djavax.net.ssl.trustStore=NUL -Djavax.net.ssl.trustSt
 | --- | --- | --- |
 | Verificar | A cada push na `main` | Lint e testes do JavaScript; build e lint do Android |
 | Gerar APK | Manual | Gera o `notas-release.apk` |
-| Gerar EXE | Manual | Gera o instalador do Windows, sem assinatura digital |
+| Gerar EXE | Manual | Gera o instalador do Windows, assinado se houver certificado |
 
 Para gerar, abra **Actions**, escolha o workflow e clique em **Run workflow** na `main`. O arquivo fica em **Artifacts**, na página da execução.
 
@@ -96,6 +96,30 @@ O APK exige o segredo `ANDROID_KEYSTORE_BASE64` (em **Settings > Secrets and var
 ```
 
 No computador, use `npm run lint`, `npm test` e `npm run gerar-exe` (o instalador sai em `dist\`).
+
+### Assinatura do EXE
+
+Sem assinatura, o antivírus corporativo pode encerrar e remover o app. Com um certificado de assinatura de código aceito pela TI, em `.pfx` e guardado fora do repositório, defina as variáveis antes de gerar:
+
+```powershell
+$env:WIN_CSC_LINK = "C:\caminho\certificado.pfx"
+$env:WIN_CSC_KEY_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Senha' -AsSecureString)).Password
+npm run gerar-exe
+```
+
+Se o certificado estiver instalado no Windows ou em um token, informe a impressão digital dele:
+
+```powershell
+npm run gerar-exe -- "-c.win.signtoolOptions.certificateSha1=IMPRESSAO_DIGITAL"
+```
+
+Sem certificado, o instalador é gerado sem assinatura. Para conferir, o resultado deve ser `Valid`:
+
+```powershell
+(Get-AuthenticodeSignature dist\win-unpacked\Notas.exe).Status
+```
+
+No GitHub, cadastre os segredos `WIN_CSC_LINK`, com o `.pfx` em Base64, e `WIN_CSC_KEY_PASSWORD`.
 
 ## Sincronização por Wi-Fi
 
