@@ -44,7 +44,9 @@ npm run mcp
 | F2 | Renomear a nota aberta ou selecionada. No diagrama, edita o item selecionado |
 | Alt+← e Alt+→ | Voltar e avançar entre as telas visitadas |
 | Ctrl+1 a Ctrl+4 | Abrir Atividades, Cascata, Diagramas e Lixeira |
-| Ctrl+B | Recolher ou abrir a barra lateral |
+| Ctrl+B | Recolher ou abrir a barra lateral. Para mudar a largura, arraste a borda dela, até metade da janela; dois cliques voltam ao padrão |
+| Ctrl++, Ctrl+- e Ctrl+0 | Aumentar, diminuir e restaurar o zoom do app. Ctrl+roda do mouse fora do texto faz o mesmo |
+| Ctrl+Shift+> e Ctrl+Shift+< | Aumentar e diminuir só o texto das notas e dos arquivos. Também com Ctrl+roda sobre o texto ou em A− e A+ |
 | Alt+↑ e Alt+↓ | Mover as linhas selecionadas |
 | Ctrl+Z, Ctrl+Y ou Ctrl+Shift+Z | Desfazer e refazer |
 | Ctrl+L, Ctrl+Shift+L, Ctrl+H | Checklist, lista e título |
@@ -83,7 +85,7 @@ $env:JAVA_TOOL_OPTIONS = "-Djavax.net.ssl.trustStore=NUL -Djavax.net.ssl.trustSt
 | --- | --- | --- |
 | Verificar | A cada push na `main` | Lint e testes do JavaScript; build e lint do Android |
 | Gerar APK | Manual | Gera o `notas-release.apk` |
-| Gerar EXE | Manual | Gera o instalador do Windows, sem assinatura digital |
+| Gerar EXE | Manual | Gera o instalador do Windows, assinado se houver certificado |
 
 Para gerar, abra **Actions**, escolha o workflow e clique em **Run workflow** na `main`. O arquivo fica em **Artifacts**, na página da execução.
 
@@ -94,6 +96,30 @@ O APK exige o segredo `ANDROID_KEYSTORE_BASE64` (em **Settings > Secrets and var
 ```
 
 No computador, use `npm run lint`, `npm test` e `npm run gerar-exe` (o instalador sai em `dist\`).
+
+### Assinatura do EXE
+
+Sem assinatura, o antivírus corporativo pode encerrar e remover o app. Com um certificado de assinatura de código aceito pela TI, em `.pfx` e guardado fora do repositório, defina as variáveis antes de gerar:
+
+```powershell
+$env:WIN_CSC_LINK = "C:\caminho\certificado.pfx"
+$env:WIN_CSC_KEY_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Senha' -AsSecureString)).Password
+npm run gerar-exe
+```
+
+Se o certificado estiver instalado no Windows ou em um token, informe a impressão digital dele:
+
+```powershell
+npm run gerar-exe -- "-c.win.signtoolOptions.certificateSha1=IMPRESSAO_DIGITAL"
+```
+
+Sem certificado, o instalador é gerado sem assinatura. Para conferir, o resultado deve ser `Valid`:
+
+```powershell
+(Get-AuthenticodeSignature dist\win-unpacked\Notas.exe).Status
+```
+
+No GitHub, cadastre os segredos `WIN_CSC_LINK`, com o `.pfx` em Base64, e `WIN_CSC_KEY_PASSWORD`.
 
 ## Sincronização por Wi-Fi
 
@@ -130,6 +156,8 @@ O seletor acima da busca (no Android, a barra inferior) alterna entre **Notas** 
 | `mcp.js` | Servidor MCP |
 | `ui/ui.js` | Navegação, notas e atividades |
 | `ui/atalhos.js` | Atalhos de teclado do desktop |
+| `ui/modal.js` | Janela modal única: diálogos, confirmações e pedido de nome |
+| `ui/zoom.js` | Zoom do app e do texto |
 | `ui/diagrama.js` | Editor e exportação de diagramas |
 | `ui/sincronia.js` | Regras da sincronização e telas de pareamento |
 | `ui/arquivos.js` | Modo Arquivos: abas, edição e localizar |

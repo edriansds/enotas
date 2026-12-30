@@ -21,7 +21,7 @@ body {
   margin: 0;
   height: 100vh;
   display: grid;
-  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-columns: min(var(--largura-lateral, 264px), 50vw) minmax(0, 1fr);
   background: var(--fundo);
   color: var(--texto);
   font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -36,9 +36,11 @@ button:hover { background: var(--sutil); }
 button:disabled { opacity: .45; cursor: default; background: none; }
 :focus-visible { outline: 2px solid var(--destaque); outline-offset: -2px; }
 
-.arrasto { height: 40px; flex: none; -webkit-app-region: drag; }
+/* Os botões da janela não mudam de tamanho com o zoom do app. */
+.arrasto { height: calc(40px / var(--zoom-app, 1)); flex: none; -webkit-app-region: drag; }
 
 #lateral {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -46,6 +48,18 @@ button:disabled { opacity: .45; cursor: default; background: none; }
   background: var(--lateral);
   border-right: 1px solid var(--linha);
 }
+#divisor {
+  position: absolute;
+  inset: 0 -4px 0 auto;
+  z-index: 3;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+#divisor::after { content: ""; position: absolute; inset: 0 3px; }
+#divisor:hover::after, #divisor:active::after, #divisor:focus-visible::after { background: var(--destaque); }
+#divisor:focus-visible { outline: 0; }
 #modo { display: flex; gap: 2px; margin-bottom: 10px; padding: 2px; border-radius: 8px; background: var(--sutil); }
 #modo button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 3px 8px; color: var(--apoio); }
 #modo .atual { background: var(--fundo); color: var(--texto); font-weight: 600; }
@@ -189,7 +203,10 @@ h3 button { margin-left: -8px; font-weight: 600; }
 .barra .estado.erro { color: var(--perigo); }
 
 .corpo { outline: 0; font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; white-space: pre-wrap; }
-.editor { min-height: 40vh; }
+.editor { min-height: calc(40vh / var(--zoom-texto, 1)); zoom: var(--zoom-texto, 1); }
+.zoom { display: inline-flex; flex: none; align-items: center; color: var(--apoio); font-size: 12px; white-space: nowrap; }
+.zoom button { padding: 1px 6px; }
+.zoom-valor { min-width: 44px; font-variant-numeric: tabular-nums; }
 .editor.vazio > :first-child::before { content: "Escreva, cole uma imagem ou digite [] para uma tarefa"; color: var(--apoio); position: absolute; pointer-events: none; }
 .corpo > div { position: relative; min-height: 1.65em; }
 .corpo > [data-tipo="titulo"] { font-size: 1.25em; font-weight: 600; margin-top: .6em; }
@@ -223,7 +240,7 @@ h3 button { margin-left: -8px; font-weight: 600; }
 @keyframes piscar { 50% { opacity: 0; } }
 .localizar {
   position: fixed;
-  top: 48px;
+  top: calc(8px + 40px / var(--zoom-app, 1));
   right: 28px;
   z-index: 2;
   display: flex;
@@ -280,8 +297,6 @@ h3 button { margin-left: -8px; font-weight: 600; }
 #explorador .conta { color: var(--destaque); }
 .menu-item { margin: 0; padding: 4px; border: 1px solid var(--linha); border-radius: 10px; background: var(--fundo); color: var(--texto); box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
 .menu-item button { display: block; width: 100%; padding: 5px 14px; text-align: left; }
-.pedir-nome { display: grid; gap: 12px; }
-.pedir-nome input { width: 100%; padding: 8px 12px; border: 1px solid var(--linha); border-radius: 8px; background: none; }
 
 .tela-arquivos { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .abas { display: flex; flex: none; gap: 4px; overflow-x: auto; padding: 6px 8px; scrollbar-width: thin; border-bottom: 1px solid var(--linha); }
@@ -308,7 +323,7 @@ h3 button { margin-left: -8px; font-weight: 600; }
   outline: 0;
   background: none;
   color: var(--texto);
-  font: 13px/1.55 "Cascadia Mono", Consolas, monospace;
+  font: calc(13px * var(--zoom-texto, 1))/1.55 "Cascadia Mono", Consolas, monospace;
   tab-size: 4;
   resize: none;
 }
@@ -366,13 +381,39 @@ h3 button { margin-left: -8px; font-weight: 600; }
 #aviso button { font-weight: 600; text-decoration: underline; }
 #aviso button:hover { background: none; }
 
-#ampliada { max-width: 94vw; max-height: 94vh; padding: 0; border: 0; background: none; cursor: zoom-out; }
-#ampliada img { display: block; max-width: 94vw; max-height: 94vh; }
-#ampliada::backdrop { background: rgb(0 0 0 / .8); }
+.dialogo {
+  width: min(440px, 92vw);
+  max-height: 86%;
+  padding: 0;
+  border: 1px solid var(--linha);
+  border-radius: 14px;
+  background: var(--fundo);
+  color: var(--texto);
+  box-shadow: 0 8px 24px rgb(0 0 0 / .18);
+}
+.dialogo[open] { display: flex; flex-direction: column; }
+.dialogo::backdrop { background: rgb(0 0 0 / .5); }
+.dialogo header { display: flex; flex: none; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 12px 0 18px; }
+.dialogo header strong { min-width: 0; padding: 2px 0; font-size: 15px; overflow-wrap: anywhere; }
+.dialogo header .fechar { flex: none; width: 28px; height: 28px; padding: 0; color: var(--apoio); font-size: 18px; line-height: 1; }
+.dialogo-corpo { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 8px 18px 18px; overflow-y: auto; }
+.dialogo p { margin: 0; color: var(--apoio); overflow-wrap: anywhere; }
+.dialogo input { width: 100%; padding: 9px 12px; border: 1px solid var(--linha); border-radius: 8px; background: none; }
+.dialogo footer { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--linha); }
+.dialogo footer:empty { display: none; }
+.dialogo .posicao { margin-right: auto; color: var(--apoio); }
+.acao { padding: 6px 14px; border: 1px solid var(--linha); border-radius: 8px; font-weight: 600; }
+.acao.principal { border-color: transparent; background: var(--destaque); color: var(--sobre-destaque); }
+.acao.principal:hover { background: color-mix(in srgb, var(--destaque) 88%, var(--texto)); }
+.acao.perigo { border-color: currentColor; color: var(--perigo); }
+.acao:focus-visible { outline-offset: 2px; }
+.dialogo.imagem { width: auto; max-width: 94vw; max-height: 94vh; }
+.imagem .dialogo-corpo { align-items: center; }
+.imagem img { max-width: 100%; }
 
 /* Android: a classe é posta por android.js. */
 .android { -webkit-tap-highlight-color: transparent; }
-.android .arrasto, .android #pasta { display: none; }
+.android .arrasto, .android #pasta, .android #divisor { display: none; }
 .android button { min-height: 40px; }
 .android body { grid-template-rows: minmax(0, 1fr) auto; }
 .android #modo { grid-column: 1 / -1; margin: 0; padding: 4px 8px; border-top: 1px solid var(--linha); border-radius: 0; background: var(--lateral); }
@@ -383,7 +424,8 @@ h3 button { margin-left: -8px; font-weight: 600; }
 .android .teclado #modo { display: none; }
 .android #aviso { bottom: 76px; }
 .android .pagina-arquivo .barra { flex-wrap: nowrap; }
-.android .texto-arquivo { font-size: 14px; }
+.android .texto-arquivo { font-size: calc(14px * var(--zoom-texto, 1)); }
+.android .rodape { align-items: center; }
 .android #explorador .item { height: 44px; }
 .android #ferramentas button { min-width: 44px; }
 .android .aba .fechar { width: 36px; height: 40px; }
@@ -412,28 +454,10 @@ h3 button { margin-left: -8px; font-weight: 600; }
 #topo button { padding: 4px 12px; color: var(--destaque); font-weight: 600; }
 #topo button:first-child { color: var(--texto); font-size: 20px; line-height: 1; }
 
-.dialogo {
-  width: min(440px, 92vw);
-  max-height: 86%;
-  padding: 18px;
-  border: 1px solid var(--linha);
-  border-radius: 14px;
-  background: var(--fundo);
-  color: var(--texto);
-}
-.dialogo[open] { display: flex; flex-direction: column; gap: 10px; }
-.dialogo::backdrop { background: rgb(0 0 0 / .5); }
-.dialogo strong { overflow-wrap: anywhere; }
-.dialogo p { margin: 0; color: var(--apoio); }
-.dialogo .acoes { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.dialogo .posicao { margin-right: auto; color: var(--apoio); }
-.sincronia { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-height: 0; overflow-y: auto; }
-.sincronia > .acoes { align-self: stretch; }
-.sincronia .criar { margin-left: 0; }
+.sincronia .acao { align-self: flex-start; }
 .sincronia .erro { color: var(--perigo); }
 .sincronia .erro:empty { display: none; }
 .sincronia .codigo { align-self: center; color: var(--texto); font-family: Consolas, monospace; user-select: text; }
-.sincronia input { width: 100%; padding: 9px 12px; border: 1px solid var(--linha); border-radius: 8px; background: none; }
 .sincronia video { width: 100%; max-height: 50vh; border-radius: 10px; object-fit: cover; }
 /* Sempre preto no branco, porque muitos leitores não reconhecem o código invertido. */
 .qr { align-self: center; flex: none; width: 220px; border-radius: 8px; background: #fff; fill: #000; }

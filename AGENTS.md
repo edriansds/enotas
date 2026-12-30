@@ -8,6 +8,7 @@ App de notas, atividades e diagramas para desktop, em Electron, e Android, em We
 - Nomes de funções, variáveis, classes CSS e textos da interface em português.
 - Comente só o que o código não deixa claro, como o motivo de um contorno.
 - Na interface, crie elementos com `el()` e `svg()` e use os ícones de `ICONES`, em `ui/ui.js`.
+- Para modais, use `abrirDialogo()`, `confirmar()` e `pedirNome()`, de `ui/modal.js`, nos dois sistemas.
 - Cores vêm das variáveis de `ui/estilo.css`, definidas com `light-dark()`. Toda tela deve funcionar nos dois temas.
 - A CSP bloqueia scripts e estilos embutidos no HTML. Para estilo dinâmico, use classes ou `elemento.style`.
 - A interface é a mesma no desktop e no Android. No Android, `<html>` tem a classe `android`: use-a no CSS e a constante `toque` no JavaScript.

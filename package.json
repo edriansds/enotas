@@ -33,7 +33,12 @@
       "icone.ico"
     ],
     "win": {
-      "icon": "icone.ico"
+      "icon": "icone.ico",
+      "signtoolOptions": {
+        "signingHashAlgorithms": [
+          "sha256"
+        ]
+      }
     },
     "nsis": {
       "artifactName": "Notas-Setup-${version}.${ext}"

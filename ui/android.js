@@ -49,16 +49,6 @@ if (window.Android) {
     },
     salvar: (nota) => pedir('salvar', nota.id, JSON.stringify(nota, null, 2)),
     salvarAgora: (notas) => Android.salvarAgora(JSON.stringify(notas.map((n) => [n.id, JSON.stringify(n, null, 2)]))),
-    confirmar: (mensagem, detalhe, acao) => new Promise((pronto) => {
-      const dialogo = abrirDialogo(
-        el('strong', { textContent: mensagem }),
-        el('p', { textContent: detalhe }),
-        el('div', { className: 'acoes' },
-          el('button', { textContent: 'Cancelar', onclick: () => dialogo.close() }),
-          el('button', { className: 'excluir', textContent: acao, onclick: () => dialogo.close('sim') })),
-      );
-      dialogo.addEventListener('close', () => pronto(dialogo.returnValue === 'sim'));
-    }),
     excluir: (ids, imagens) => pedir('excluir', JSON.stringify(ids), JSON.stringify(imagens)),
     imagem: async (conteudo, extensao) => {
       const nome = `${crypto.randomUUID()}.${extensao}`;
@@ -120,7 +110,7 @@ if (window.Android) {
   };
 
   window.aoVoltar = () => {
-    const dialogo = document.querySelector('dialog[open]');
+    const dialogo = modalAberto();
     const menuItem = document.querySelector('.menu-item');
     if (menuItem) menuItem.remove();
     else if (dialogo) dialogo.close();
@@ -153,13 +143,6 @@ if (window.Android) {
   });
 }
 
-function abrirDialogo(...conteudo) {
-  const dialogo = el('dialog', { className: 'dialogo', onclose: () => dialogo.remove() }, ...conteudo);
-  document.body.append(dialogo);
-  dialogo.showModal();
-  return dialogo;
-}
-
 // Faz pelo toque o que no desktop é arrastar a nota na árvore.
 function dialogoMover(nota) {
   const irmas = () => filhas(nota.pai).filter((n) => nota.pai || grupoDe(n) === grupoDe(nota));
@@ -187,15 +170,12 @@ function dialogoMover(nota) {
     percorrer(n.id, nivel + 1);
   });
   percorrer(null, 1);
-  const dialogo = abrirDialogo(
-    el('strong', { textContent: `Mover "${nome(nota)}"` }),
-    el('div', { className: 'acoes' }, posicao,
-      el('button', { textContent: '↑ Subir', onclick: () => trocar(-1) }),
-      el('button', { textContent: '↓ Descer', onclick: () => trocar(1) })),
-    el('div', { className: 'destinos' },
+  const dialogo = abrirDialogo({
+    titulo: `Mover "${nome(nota)}"`,
+    conteudo: [el('div', { className: 'destinos' },
       nota.pai ? el('button', { textContent: 'Tornar nota principal', onclick: () => levar(null) }) : null,
       destinos.length ? el('p', { textContent: 'Colocar dentro de:' }) : null,
-      ...destinos),
-    el('div', { className: 'acoes' }, el('button', { textContent: 'Fechar', onclick: () => dialogo.close() })),
-  );
+      ...destinos)],
+    acoes: [posicao, acaoModal('↑ Subir', () => trocar(-1)), acaoModal('↓ Descer', () => trocar(1))],
+  });
 }

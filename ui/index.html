@@ -23,16 +23,18 @@
     <button id="tema"></button>
     <button id="sincronia"><span id="situacao">Sincronizar</span></button>
     <button id="pasta" title="Abrir a pasta onde as notas ficam salvas">Pasta dos dados</button>
+    <div id="divisor" role="separator" aria-orientation="vertical" aria-label="Largura da barra lateral" title="Arraste para mudar a largura. Dois cliques voltam ao padrão" tabindex="0"></div>
   </aside>
   <main>
     <div class="arrasto"></div>
     <div id="conteudo"></div>
   </main>
   <div id="aviso" role="status" hidden></div>
-  <dialog id="ampliada" aria-label="Imagem ampliada"><img alt=""></dialog>
   <input id="arquivo" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.bmp,.svg,.avif" multiple hidden>
   <div id="sugestoes" role="listbox" aria-label="Grupos já usados" hidden></div>
   <script src="android.js"></script>
+  <script src="modal.js"></script>
+  <script src="zoom.js"></script>
   <script src="diagrama.js"></script>
   <script src="sincronia.js"></script>
   <script src="atalhos.js"></script>

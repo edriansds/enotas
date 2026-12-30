@@ -1,14 +1,14 @@
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   carregar: () => ipcRenderer.invoke('carregar'),
   salvar: (nota) => ipcRenderer.invoke('salvar', nota),
   salvarAgora: (notas) => ipcRenderer.sendSync('salvar-agora', notas),
-  confirmar: (mensagem, detalhe, acao) => ipcRenderer.invoke('confirmar', mensagem, detalhe, acao),
   excluir: (ids, imagens) => ipcRenderer.invoke('excluir', ids, imagens),
   imagem: (conteudo, extensao) => ipcRenderer.invoke('imagem', conteudo, extensao),
   aoMudar: (acao) => ipcRenderer.on('mudou', (_e, nota) => acao(nota)),
   exportar: (conteudo, titulo) => ipcRenderer.invoke('exportar', conteudo, titulo),
+  zoom: (nivel) => webFrame.setZoomFactor(nivel),
   alternarTema: () => ipcRenderer.invoke('alternar-tema'),
   sincronia: (acao) => ipcRenderer.invoke('sincronia', acao),
   atenderSincronia: (atender) => {

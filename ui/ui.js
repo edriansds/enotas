@@ -952,7 +952,7 @@ function vistaAtividades() {
 function vistaLixeira() {
   const lista = [...notas.values()].filter((n) => n.lixeira).sort((a, b) => b.lixeira - a.lixeira);
   const excluir = async (alvos, mensagem) => {
-    if (!await api.confirmar(mensagem, 'As subnotas e as imagens vão junto. Não é possível desfazer.', 'Excluir')) return;
+    if (!await confirmar(mensagem, 'As subnotas e as imagens vão junto. Não é possível desfazer.', 'Excluir')) return;
     await apagar(alvos);
     render();
   };
@@ -1036,7 +1036,7 @@ function vistaNota() {
       ferramenta('Desfazer', 'Desfazer', desfazer),
       ferramenta('Refazer', 'Refazer', refazer),
     ] : []),
-    moverNota, situacao, excluir);
+    controleZoom(), moverNota, situacao, excluir);
 
   const sub = filhas(nota.id);
   return el('div', { className: 'pagina' },
@@ -1113,7 +1113,7 @@ function criarEditor(nota) {
   // O espaço da caixa de marcação é o recuo do texto da linha.
   const tarefaMarcada = (e) => {
     const linha = e.target.closest('[data-tipo="tarefa"]');
-    return linha && e.clientX - linha.getBoundingClientRect().left <= parseFloat(getComputedStyle(linha).paddingLeft) - 4 ? linha : null;
+    return linha && e.clientX - linha.getBoundingClientRect().left <= (parseFloat(getComputedStyle(linha).paddingLeft) - 4) * (linha.currentCSSZoom ?? 1) ? linha : null;
   };
   // Concluir uma tarefa ou ampliar uma imagem não deve abrir o teclado virtual.
   if (toque) ed.addEventListener('mousedown', (e) => { if (e.target.tagName === 'IMG' || tarefaMarcada(e)) e.preventDefault(); });
@@ -1360,11 +1360,7 @@ function escolherImagem() {
 }
 $('arquivo').onchange = () => guardarImagens([...$('arquivo').files]);
 
-function ampliar(src) {
-  $('ampliada').firstElementChild.src = src;
-  $('ampliada').showModal();
-}
-$('ampliada').onclick = () => $('ampliada').close();
+const ampliar = (src) => abrirDialogo({ titulo: 'Imagem', conteudo: [el('img', { src, alt: '' })], classe: 'imagem' });
 
 /* Janela */
 
@@ -1382,6 +1378,9 @@ document.addEventListener('drop', (e) => {
 });
 window.addEventListener('focus', conferirArquivo);
 document.addEventListener('keydown', (e) => {
+  if (atalhoZoom(e)) return e.preventDefault();
+  // Com um modal aberto, os atalhos agiriam no que está atrás dele.
+  if (modalAberto()) return;
   if (estado.vista === 'arquivos') {
     if (e.key === 'F3') {
       e.preventDefault();
@@ -1414,6 +1413,40 @@ document.addEventListener('keydown', (e) => {
   else return;
   e.preventDefault();
 });
+
+const LARGURA_MINIMA = 200;
+function definirLargura(largura) {
+  const nova = Math.round(Math.max(LARGURA_MINIMA, Math.min(largura, innerWidth / 2)));
+  document.body.style.setProperty('--largura-lateral', `${nova}px`);
+  localStorage.larguraLateral = nova;
+  if (agrupadas) desenharCursores();
+}
+
+function iniciarDivisor() {
+  const divisor = $('divisor');
+  if (localStorage.larguraLateral) document.body.style.setProperty('--largura-lateral', `${localStorage.larguraLateral}px`);
+  // Sem isso, o clique tiraria o foco do texto e o arraste selecionaria a página.
+  divisor.onmousedown = (e) => e.preventDefault();
+  divisor.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    const folga = $('lateral').offsetWidth - e.clientX;
+    divisor.setPointerCapture(e.pointerId);
+    divisor.onpointermove = (m) => definirLargura(m.clientX + folga);
+  };
+  divisor.onlostpointercapture = () => { divisor.onpointermove = null; };
+  divisor.ondblclick = () => {
+    document.body.style.removeProperty('--largura-lateral');
+    localStorage.removeItem('larguraLateral');
+    if (agrupadas) desenharCursores();
+  };
+  divisor.onkeydown = (e) => {
+    if (e.ctrlKey || e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    e.preventDefault();
+    definirLargura($('lateral').offsetWidth + (e.key === 'ArrowLeft' ? -16 : 16));
+  };
+}
+if (!toque) iniciarDivisor();
+
 $('nova').onclick = () => (estado.vista === 'arquivos' ? fecharPasta() : criarEAbrir(null));
 const temaEscuro = matchMedia('(prefers-color-scheme: dark)');
 const escuro = () => (document.documentElement.style.colorScheme || (temaEscuro.matches ? 'dark' : 'light')) === 'dark';

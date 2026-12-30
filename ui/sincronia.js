@@ -326,20 +326,18 @@ function desenharQr(linhas) {
 }
 
 async function dialogoComputador() {
-  const corpo = el('div', { className: 'sincronia' });
-  const dialogo = abrirDialogo(el('strong', { textContent: 'Sincronizar com o celular' }), corpo,
-    el('div', { className: 'acoes' }, el('button', { textContent: 'Fechar', onclick: () => dialogo.close() })));
+  const dialogo = abrirDialogo({ titulo: 'Sincronizar com o celular', classe: 'sincronia' });
+  const { corpo, rodape } = dialogo;
   let mostrado = '';
   const mostrar = (dados) => {
     const texto = JSON.stringify(dados);
     if (texto === mostrado) return;
     mostrado = texto;
-    const botao = (rotulo, acao) => el('button', { className: 'criar', textContent: rotulo, onclick: () => executar(acao) });
     if (!dados.ativa) {
       corpo.replaceChildren(
         el('p', { textContent: 'As notas são trocadas direto entre os aparelhos, criptografadas, quando os dois estão na mesma rede com o Notas aberto.' }),
-        el('p', { textContent: 'Ao ativar, o Windows pode pedir para liberar o acesso à rede.' }),
-        botao('Ativar', 'ativar'));
+        el('p', { textContent: 'Ao ativar, o Windows pode pedir para liberar o acesso à rede.' }));
+      rodape.replaceChildren(acaoModal('Ativar', () => executar('ativar'), 'principal'));
       return;
     }
     corpo.replaceChildren(
@@ -348,11 +346,12 @@ async function dialogoComputador() {
       desenharQr(dados.qr),
       el('p', { className: 'codigo', textContent: dados.codigo.match(/.{4}/g).join('-') }),
       el('p', { textContent: `Endereço: ${dados.enderecos.join(', ') || 'sem rede'}` }),
-      el('p', { textContent: dados.ultimoContato ? `Último contato do celular: ${formatoCurto.format(dados.ultimoContato)}` : 'Nenhum celular se conectou desde que o Notas foi aberto.' }),
-      el('div', { className: 'acoes' }, botao('Desativar', 'desativar'), botao('Trocar código', 'novo-codigo')));
+      el('p', { textContent: dados.ultimoContato ? `Último contato do celular: ${formatoCurto.format(dados.ultimoContato)}` : 'Nenhum celular se conectou desde que o Notas foi aberto.' }));
+    rodape.replaceChildren(
+      acaoModal('Desativar', () => executar('desativar')), acaoModal('Trocar código', () => executar('novo-codigo')));
   };
   const executar = async (acao) => {
-    if (acao === 'novo-codigo' && !await api.confirmar('Trocar o código?', 'Os celulares já conectados param de sincronizar até lerem o código novo.', 'Trocar')) return;
+    if (acao === 'novo-codigo' && !await confirmar('Trocar o código?', 'Os celulares já conectados param de sincronizar até lerem o código novo.', 'Trocar')) return;
     mostrar(await api.sincronia(acao));
   };
   await executar();
@@ -361,17 +360,16 @@ async function dialogoComputador() {
 }
 
 function dialogoCelular() {
-  const corpo = el('div', { className: 'sincronia' });
-  const dialogo = abrirDialogo(el('strong', { textContent: 'Sincronizar com o computador' }), corpo,
-    el('div', { className: 'acoes' }, el('button', { textContent: 'Fechar', onclick: () => dialogo.close() })));
+  const dialogo = abrirDialogo({ titulo: 'Sincronizar com o computador', classe: 'sincronia' });
+  const { corpo, rodape } = dialogo;
   const mostrar = () => {
     if (sincronia.par) {
       corpo.replaceChildren(
         el('p', { className: `situacao${sincronia.erro ? ' erro' : ''}`, textContent: sincronia.situacao || 'Sincronizando…' }),
-        el('p', { textContent: 'A troca acontece sozinha quando os dois aparelhos estão na mesma rede com o Notas aberto.' }),
-        el('div', { className: 'acoes' },
-          el('button', { textContent: 'Desconectar', onclick: () => { parear(null); mostrar(); } }),
-          el('button', { className: 'criar', textContent: 'Sincronizar agora', onclick: () => { mostrarSituacao('Sincronizando…'); sincronizar(); } })));
+        el('p', { textContent: 'A troca acontece sozinha quando os dois aparelhos estão na mesma rede com o Notas aberto.' }));
+      rodape.replaceChildren(
+        acaoModal('Desconectar', () => { parear(null); mostrar(); }),
+        acaoModal('Sincronizar agora', () => { mostrarSituacao('Sincronizando…'); sincronizar(); }, 'principal'));
       return;
     }
     const conectar = (par) => {
@@ -383,23 +381,20 @@ function dialogoCelular() {
     const aviso = el('p', { className: 'erro' });
     corpo.replaceChildren(
       el('p', { textContent: 'No computador, abra o Notas e clique em Sincronizar para ver o código.' }),
-      el('button', { className: 'criar', textContent: 'Ler QR code', onclick: () => lerComCamera(dialogo, corpo, conectar, mostrar) }),
-      el('p', { textContent: 'Ou digite o código:' }), codigo, endereco, aviso,
-      el('button', {
-        className: 'criar',
-        textContent: 'Conectar',
-        onclick: () => {
-          const limpo = codigo.value.toUpperCase().replace(/[^A-Z2-9]/g, '');
-          const [ip, porta] = endereco.value.trim().split(':');
-          if (limpo.length !== 20) aviso.textContent = 'O código tem 20 letras e números.';
-          else conectar({ codigo: limpo, porta: Number(porta) || 47615, enderecos: ip ? [ip] : [] });
-        },
-      }));
+      acaoModal('Ler QR code', () => lerComCamera(dialogo, conectar, mostrar)),
+      el('p', { textContent: 'Ou digite o código:' }), codigo, endereco, aviso);
+    rodape.replaceChildren(acaoModal('Conectar', () => {
+      const limpo = codigo.value.toUpperCase().replace(/[^A-Z2-9]/g, '');
+      const [ip, porta] = endereco.value.trim().split(':');
+      if (limpo.length !== 20) aviso.textContent = 'O código tem 20 letras e números.';
+      else conectar({ codigo: limpo, porta: Number(porta) || 47615, enderecos: ip ? [ip] : [] });
+    }, 'principal'));
   };
   mostrar();
 }
 
-async function lerComCamera(dialogo, corpo, aoLer, aoDesistir) {
+async function lerComCamera(dialogo, aoLer, aoDesistir) {
+  const { corpo, rodape } = dialogo;
   let camera;
   try {
     camera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } });
@@ -414,8 +409,8 @@ async function lerComCamera(dialogo, corpo, aoLer, aoDesistir) {
   };
   dialogo.addEventListener('close', parar);
   if (!dialogo.isConnected) return parar();
-  corpo.replaceChildren(el('p', { textContent: 'Aponte para o código na tela do computador.' }), video,
-    el('button', { textContent: 'Cancelar', onclick: () => { parar(); aoDesistir(); } }));
+  corpo.replaceChildren(el('p', { textContent: 'Aponte para o código na tela do computador.' }), video);
+  rodape.replaceChildren(acaoModal('Cancelar', () => { parar(); aoDesistir(); }));
   await video.play();
   while (lendo) {
     const par = lerPareamento(lerQuadro(video, video.videoWidth, video.videoHeight));
